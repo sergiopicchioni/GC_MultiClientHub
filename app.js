@@ -20,6 +20,7 @@
   ];
 
   const DT_STORAGE_KEY = 'gc_multiclient_dt_id_v1';
+  const PROXY_STORAGE_KEY = 'gc_multiclient_proxy_url_v1';
 
   const gcAuth = window.GCAuth.createClient({
     appKey: 'multiclient_hub',
@@ -35,6 +36,7 @@
     me: null,
     org: null,
     datatableId: '',
+    proxyUrl: '',
     allClients: [],       // tutte le righe della Data Table (per Admin)
     clients: [],          // solo righe attive (per selettore operativo)
     selectedClient: null, // riga cliente selezionata
@@ -196,15 +198,39 @@
     } catch {}
   }
 
+  function loadProxyUrlSetting() {
+    const sp = new URLSearchParams(window.location.search);
+    const fromUrl = (sp.get('proxyUrl') || sp.get('tokenProxy') || '').trim().replace(/\/+$/, '');
+    if (fromUrl) {
+      try { localStorage.setItem(PROXY_STORAGE_KEY, fromUrl); } catch {}
+      state.proxyUrl = fromUrl;
+      return fromUrl;
+    }
+    let saved = '';
+    try { saved = localStorage.getItem(PROXY_STORAGE_KEY) || ''; } catch {}
+    state.proxyUrl = saved;
+    return saved;
+  }
+
+  function saveProxyUrlSetting(url) {
+    state.proxyUrl = String(url || '').trim().replace(/\/+$/, '');
+    try {
+      if (state.proxyUrl) localStorage.setItem(PROXY_STORAGE_KEY, state.proxyUrl);
+      else localStorage.removeItem(PROXY_STORAGE_KEY);
+    } catch {}
+  }
+
   function syncSettingsUI() {
     const cfg = gcAuth.getConfig();
     const dtId = state.datatableId || loadDatatableIdSetting();
+    const proxyUrl = state.proxyUrl || loadProxyUrlSetting();
 
     $('cfgRegion').value = cfg.region || 'mypurecloud.ie';
     $('cfgClientId').value = cfg.clientId || '';
     $('cfgScope').value = cfg.scope || '';
     $('cfgRedirectUri').value = cfg.redirectUri || '';
     $('cfgDatatableId').value = dtId;
+    $('cfgProxyUrl').value = proxyUrl;
 
     $('regionPill').textContent = `Region: ${cfg.region}`;
     $('authPreviewRegion').textContent = cfg.region;
@@ -458,8 +484,11 @@
     $('corsBanner').classList.add('hidden');
 
     let resp;
+    const tokenEndpoint = state.proxyUrl
+      ? `${state.proxyUrl}?region=${encodeURIComponent(client.region)}`
+      : `https://login.${client.region}/oauth/token`;
     try {
-      resp = await fetch(`https://login.${client.region}/oauth/token`, {
+      resp = await fetch(tokenEndpoint, {
         method: 'POST',
         headers: {
           'Authorization': 'Basic ' + btoa(`${client.clientId}:${secret}`),
@@ -810,6 +839,7 @@
         clientId: $('cfgClientId').value.trim(),
         scope: $('cfgScope').value.trim()
       });
+      saveProxyUrlSetting($('cfgProxyUrl').value);
       syncSettingsUI();
       toggleSettings(false);
       showAlert('Impostazioni salvate.', 'success');
@@ -817,6 +847,7 @@
 
     $('resetSettingsBtn').addEventListener('click', () => {
       gcAuth.setConfig({ region: 'mypurecloud.ie', clientId: '', scope: '' });
+      saveProxyUrlSetting('');
       syncSettingsUI();
       showAlert('Impostazioni ripristinate ai valori predefiniti.', 'info');
     });
@@ -897,6 +928,7 @@
   async function initApp() {
     populateRegions();
     loadDatatableIdSetting();
+    loadProxyUrlSetting();
     bindEvents();
     syncSettingsUI();
 

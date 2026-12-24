@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; connect-src 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; connect-src 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp https://*.workers.dev; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud;" />
   <title>Genesys Cloud Multi-Client Hub</title>
   <link type="text/css" rel="stylesheet" href="./shared/gc-theme.css" />
   <link type="text/css" rel="stylesheet" href="./style.css" />
@@ -85,6 +85,10 @@
           <label class="field">
             <span>Data Table ID (da querystring ?datatableId=...)</span>
             <input type="text" id="cfgDatatableId" class="form-input mono" readonly placeholder="Passa ?datatableId=... nell'URL" />
+          </label>
+          <label class="field">
+            <span>OAuth Token Proxy URL (opzionale, ?proxyUrl=...)</span>
+            <input type="text" id="cfgProxyUrl" class="form-input mono" placeholder="https://tuo-worker.workers.dev" />
           </label>
         </div>
         <div class="settings-actions">
