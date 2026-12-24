@@ -83,17 +83,8 @@
             </div>
           </label>
           <label class="field">
-            <span>Architect Data Table (Clienti)</span>
-            <div class="input-with-btn">
-              <select id="cfgDatatableSelect" class="form-select">
-                <option value="">— Seleziona dopo il login —</option>
-              </select>
-              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="refreshDatatablesBtn" title="Ricarica lista Data Table">↻</button>
-            </div>
-          </label>
-          <label class="field">
-            <span>Data Table ID (diretto o ?datatableId=...)</span>
-            <input type="text" id="cfgDatatableId" class="form-input mono" placeholder="UUID della Data Table clienti" />
+            <span>Data Table ID (da querystring ?datatableId=...)</span>
+            <input type="text" id="cfgDatatableId" class="form-input mono" readonly placeholder="Passa ?datatableId=... nell'URL" />
           </label>
         </div>
         <div class="settings-actions">
@@ -138,7 +129,7 @@
           </button>
         </div>
         <p class="auth-hint">
-          Parametri URL supportati: <code>?clientId=&lt;PKCE_ID&gt;&amp;region=mypurecloud.ie&amp;datatableId=&lt;DT_UUID&gt;</code><br />
+          Passa i parametri in querystring: <code>?clientId=&lt;PKCE_ID&gt;&amp;region=mypurecloud.ie&amp;datatableId=&lt;DT_UUID&gt;</code> (opzionale <code>&amp;scope=...</code>)<br />
           Permessi richiesti sull'org interna: <code>architect:datatable:view</code> (e <code>architect:datatable:add/edit</code> per la sezione Admin).
         </p>
       </div>

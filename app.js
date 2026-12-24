@@ -35,7 +35,6 @@
     me: null,
     org: null,
     datatableId: '',
-    datatables: [],
     allClients: [],       // tutte le righe della Data Table (per Admin)
     clients: [],          // solo righe attive (per selettore operativo)
     selectedClient: null, // riga cliente selezionata
@@ -206,14 +205,11 @@
     $('cfgScope').value = cfg.scope || '';
     $('cfgRedirectUri').value = cfg.redirectUri || '';
     $('cfgDatatableId').value = dtId;
-    if ($('cfgDatatableSelect').options.length > 1) {
-      $('cfgDatatableSelect').value = dtId;
-    }
 
     $('regionPill').textContent = `Region: ${cfg.region}`;
     $('authPreviewRegion').textContent = cfg.region;
     $('authPreviewClientId').textContent = cfg.clientId || '(non configurato)';
-    $('authPreviewDtId').textContent = dtId || '(non configurata - impostabile dopo il login)';
+    $('authPreviewDtId').textContent = dtId || '(mancante: passa ?datatableId=... nell\'URL)';
     $('authPreviewRedirect').textContent = cfg.redirectUri;
   }
 
@@ -266,40 +262,16 @@
       showAlert(`Connesso, ma impossibile leggere profilo/org interna: ${err.message}`, 'warning');
     }
 
-    await loadDatatablesList();
     if (state.datatableId) {
       await loadClientsFromDatatable();
     } else {
-      showAlert('Seleziona o inserisci la Data Table dei clienti nelle Impostazioni.', 'info');
+      showAlert('Parametro datatableId mancante. Passalo in querystring (?datatableId=...).', 'warning');
     }
   }
 
   // =========================================================================
   // LETTURA DATA TABLE CLIENTI (ORG INTERNA)
   // =========================================================================
-  async function loadDatatablesList() {
-    const sel = $('cfgDatatableSelect');
-    try {
-      const data = await internalApiFetch('/api/v2/flows/datatables?pageSize=100');
-      state.datatables = data.entities || [];
-      sel.textContent = '';
-      const defOpt = document.createElement('option');
-      defOpt.value = '';
-      defOpt.textContent = '— Seleziona Data Table —';
-      sel.appendChild(defOpt);
-
-      state.datatables.forEach((dt) => {
-        const opt = document.createElement('option');
-        opt.value = dt.id;
-        opt.textContent = `${dt.name} (${dt.id.slice(0, 8)}...)`;
-        sel.appendChild(opt);
-      });
-
-      if (state.datatableId) sel.value = state.datatableId;
-    } catch (err) {
-      showAlert(`Impossibile elencare le Data Table (${err.message}). Puoi comunque inserire l'UUID manualmente.`, 'warning');
-    }
-  }
 
   function normalizeClientRow(row) {
     const region = (row.region || row.Region || row.domain || '').trim();
@@ -592,7 +564,6 @@
 
       saveDatatableIdSetting(created.id);
       syncSettingsUI();
-      await loadDatatablesList();
       await loadClientsFromDatatable();
       showAlert(`Data Table "${created.name}" creata e collegata (${created.id}).`, 'success');
     } catch (err) {
@@ -833,34 +804,19 @@
       }
     });
 
-    $('cfgDatatableSelect').addEventListener('change', () => {
-      if ($('cfgDatatableSelect').value) {
-        $('cfgDatatableId').value = $('cfgDatatableSelect').value;
-      }
-    });
-
-    $('refreshDatatablesBtn').addEventListener('click', () => {
-      if (state.authenticated) loadDatatablesList();
-    });
-
     $('saveSettingsBtn').addEventListener('click', async () => {
       gcAuth.setConfig({
         region: $('cfgRegion').value,
         clientId: $('cfgClientId').value.trim(),
         scope: $('cfgScope').value.trim()
       });
-      saveDatatableIdSetting($('cfgDatatableId').value);
       syncSettingsUI();
       toggleSettings(false);
       showAlert('Impostazioni salvate.', 'success');
-      if (state.authenticated && state.datatableId) {
-        await loadClientsFromDatatable();
-      }
     });
 
     $('resetSettingsBtn').addEventListener('click', () => {
       gcAuth.setConfig({ region: 'mypurecloud.ie', clientId: '', scope: '' });
-      saveDatatableIdSetting('');
       syncSettingsUI();
       showAlert('Impostazioni ripristinate ai valori predefiniti.', 'info');
     });

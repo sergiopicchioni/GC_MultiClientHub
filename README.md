@@ -10,6 +10,19 @@ Applicazione web multi-cliente e multi-tool per operare su più org Genesys Clou
 
 > **Nota CORS:** il login PKCE sull'org interna funziona nativamente nel browser. La chiamata `client_credentials` verso `login.<region>/oauth/token` dell'org cliente richiede l'estensione **CORS Unblock** attiva nel browser.
 
+## Parametri Querystring
+
+L'app legge i parametri di configurazione direttamente dalla querystring (e li persiste per il redirect OAuth):
+
+```text
+https://sergiopicchioni.github.io/GC_MultiClientHub/?clientId=<PKCE_CLIENT_ID>&region=mypurecloud.ie&datatableId=<DT_UUID>
+```
+
+- `clientId` (o `client_id`): OAuth Client ID PKCE dell'org interna
+- `region` (o `environment` / `env` / `pcEnvironment`): dominio region org interna (default `mypurecloud.ie`)
+- `datatableId` (o `dtId`): UUID della Architect Data Table contenente i clienti
+- `scope` *(opzionale)*: scope OAuth
+
 ## Tool inclusi
 
 - **Participant Data** (`./tools/participant-data.js`): ricerca conversazioni in modalità Auto (Real-time API con fallback Analytics Details Job), filtro live, vista per partecipante / tabella unica, export JSON e link diretto a Genesys Cloud.
