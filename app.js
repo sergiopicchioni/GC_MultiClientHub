@@ -549,7 +549,15 @@
       { 'Authorization': `Bearer ${token}` }
     );
 
-    const apiUrl = `https://api.${client.region}${path}`;
+    const buildApiUrl = () => {
+      if (state.proxyUrl) {
+        const sep = path.includes('?') ? '&' : '?';
+        return `${state.proxyUrl}${path}${sep}region=${encodeURIComponent(client.region)}`;
+      }
+      return `https://api.${client.region}${path}`;
+    };
+
+    const apiUrl = buildApiUrl();
     let res;
     try {
       res = await fetch(apiUrl, Object.assign({}, options, { headers }));
