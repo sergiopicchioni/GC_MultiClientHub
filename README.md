@@ -26,4 +26,5 @@ https://sergiopicchioni.github.io/GC_MultiClientHub/?clientId=<PKCE_CLIENT_ID>&r
 ## Tool inclusi
 
 - **Participant Data** (`./tools/participant-data.js`): ricerca conversazioni in modalità Auto (Real-time API con fallback Analytics Details Job), filtro live, vista per partecipante / tabella unica, export JSON e link diretto a Genesys Cloud.
+- **Audit Explorer** (`./tools/audit-explorer.js`): ricerca guidata per nome oggetto (19 tipi + GUID diretto), risoluzione GUID & creazione, service mapping dinamico, estrazione audit storico (finestre fino a 365 gg) + real-time (14 gg), diff `oldValue -> newValue`, dettaglio modale ed export CSV/JSON.
 - **Admin Data Table**: setup one-step della Data Table (`POST /api/v2/flows/datatables`) e CRUD completo dei clienti con cifratura automatica del secret.

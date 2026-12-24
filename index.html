@@ -189,8 +189,8 @@
         <button type="button" class="tab-btn active" data-tab="tab-participant" role="tab" aria-selected="true">
           Participant Data
         </button>
-        <button type="button" class="tab-btn" data-tab="tab-future" role="tab" aria-selected="false">
-          Altri Tool (Estendibile)
+        <button type="button" class="tab-btn" data-tab="tab-audit" role="tab" aria-selected="false">
+          Audit Explorer
         </button>
         <button type="button" class="tab-btn tab-btn-admin" data-tab="tab-admin" role="tab" aria-selected="false">
           Admin Data Table
@@ -293,20 +293,245 @@
         </div>
       </section>
 
-      <!-- TAB 2: Template per futuri tool multi-cliente -->
-      <section id="tab-future" class="tab-panel hidden" role="tabpanel">
-        <div class="card">
-          <div class="card-header-row">
-            <div>
-              <div class="card-title">Architettura estendibile multi-tool</div>
-              <div class="card-subtitle">Ogni nuovo tool aggiunto come tab riutilizza automaticamente il token del cliente attivo.</div>
+      <!-- TAB 2: Audit Explorer (portato da AuditView) -->
+      <section id="tab-audit" class="tab-panel hidden" role="tabpanel">
+        <!-- Stepper visuale -->
+        <nav class="stepper" aria-label="Flusso di ricerca Audit">
+          <div class="step-item active" id="stepper1">
+            <span class="step-num">1</span>
+            <div class="step-text">
+              <strong>Cerca Oggetto</strong>
+              <span>Tipo e nome (o GUID)</span>
             </div>
           </div>
-          <div class="placeholder-box">
-            <p>Qualsiasi nuovo strumento (es. <em>Queue Inspector</em>, <em>Export Utenti</em>, <em>Check Flow</em>, <em>Test Data Action</em>) può invocare direttamente:</p>
-            <pre class="code-sample">const org = await window.MultiClientApp.clientApiFetch('/api/v2/organizations/me');</pre>
+          <div class="step-connector"></div>
+          <div class="step-item" id="stepper2">
+            <span class="step-num">2</span>
+            <div class="step-text">
+              <strong>GUID &amp; Creazione</strong>
+              <span>Risoluzione via API</span>
+            </div>
           </div>
-        </div>
+          <div class="step-connector"></div>
+          <div class="step-item" id="stepper3">
+            <span class="step-num">3</span>
+            <div class="step-text">
+              <strong>Audit Completo</strong>
+              <span>Dalla creazione ad oggi</span>
+            </div>
+          </div>
+        </nav>
+
+        <!-- STEP 1: Ricerca Oggetto per Nome -->
+        <section class="card" id="step1Card">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title"><span class="step-badge">STEP 1</span> Cerca Oggetto sul Cliente Attivo</div>
+              <div class="card-subtitle">Inserisci il nome dell'oggetto per ricavarne il GUID via API</div>
+            </div>
+          </div>
+
+          <form id="objectSearchForm" class="search-form-grid">
+            <div class="field">
+              <label for="objectTypeSelect">Tipo di Oggetto *</label>
+              <select id="objectTypeSelect" class="form-select"></select>
+            </div>
+
+            <div class="field">
+              <label for="objectNameInput" id="objectNameLabel">Nome Oggetto *</label>
+              <input type="text" id="objectNameInput" class="form-input" placeholder="Es. Support_Queue, Mario Rossi, Main_IVR..." autocomplete="off" />
+            </div>
+
+            <div>
+              <button type="submit" id="searchObjectBtn" class="gc-btn gc-btn-primary btn-search">
+                Cerca Oggetto
+              </button>
+            </div>
+          </form>
+
+          <div class="search-options-row">
+            <label class="checkbox-inline" id="includeDeletedWrap">
+              <input type="checkbox" id="includeDeletedCheck" />
+              <span>Includi oggetti eliminati / inattivi (dove supportato dall'API)</span>
+            </label>
+            <span class="helper-text" id="objectTypeHint"></span>
+          </div>
+        </section>
+
+        <!-- STEP 2: Risultati Ricerca & Selezione GUID -->
+        <section class="card hidden" id="step2Card">
+          <div class="card-header-row">
+            <div class="card-title"><span class="step-badge">STEP 2</span> Risultati e Risoluzione GUID</div>
+            <span class="card-subtitle" id="searchResultsCount">0 oggetti trovati</span>
+          </div>
+
+          <div id="searchResultsList" class="results-list"></div>
+
+          <div id="selectedObjectBox" class="selected-object-box hidden">
+            <div class="selected-object-main">
+              <div>
+                <div class="selected-label">Oggetto Selezionato</div>
+                <div class="selected-name-row">
+                  <h3 id="selObjName">—</h3>
+                  <span class="type-chip" id="selObjType">—</span>
+                  <span class="state-chip hidden" id="selObjState"></span>
+                </div>
+                <div class="selected-meta-grid">
+                  <div class="meta-item">
+                    <span class="meta-label">GUID (Entity ID):</span>
+                    <code id="selObjGuid" class="guid-code">—</code>
+                    <button type="button" class="gc-btn gc-btn-secondary btn-xs" id="copyGuidBtn">Copia GUID</button>
+                  </div>
+                  <div class="meta-item">
+                    <span class="meta-label">Data Creazione:</span>
+                    <span id="selObjCreated" class="meta-value">—</span>
+                  </div>
+                  <div class="meta-item">
+                    <span class="meta-label">Division / Extra:</span>
+                    <span id="selObjExtra" class="meta-value">—</span>
+                  </div>
+                  <div class="meta-item">
+                    <span class="meta-label">Servizi Audit mappati:</span>
+                    <span id="selObjServices" class="meta-value">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="selected-actions">
+                <button type="button" id="runAuditBtn" class="gc-btn gc-btn-primary">
+                  Estrai Audit Completo
+                </button>
+                <button type="button" id="toggleAuditOptionsBtn" class="gc-btn gc-btn-secondary">
+                  Opzioni Intervallo / Servizi
+                </button>
+              </div>
+            </div>
+
+            <div id="retentionNotice" class="alert alert-info hidden" style="margin-top: 14px; margin-bottom: 0;"></div>
+
+            <div id="auditAdvancedPanel" class="advanced-panel hidden">
+              <div class="advanced-grid">
+                <label class="field">
+                  <span>Data Inizio (UTC/Locale)</span>
+                  <input type="datetime-local" id="auditStartInput" class="form-input" />
+                </label>
+                <label class="field">
+                  <span>Data Fine (Oggi)</span>
+                  <input type="datetime-local" id="auditEndInput" class="form-input" />
+                </label>
+                <label class="field">
+                  <span>Service Name (auto o override)</span>
+                  <select id="auditServiceOverride" class="form-select">
+                    <option value="AUTO">Automatico (tutti i servizi compatibili)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Entity Type (auto o override)</span>
+                  <input type="text" id="auditEntityTypeOverride" class="form-input" placeholder="Lascia vuoto per automatico" />
+                </label>
+              </div>
+              <div class="advanced-footer">
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="includeRealtimeCheck" checked />
+                  <span>Includi query Real-Time per gli ultimi 14 giorni (eventi immediati)</span>
+                </label>
+                <button type="button" id="applyAdvancedAuditBtn" class="gc-btn gc-btn-primary btn-sm">
+                  Riesegui con queste opzioni
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 3: Risultati Audit Completo -->
+        <section class="card hidden" id="step3Card">
+          <div class="card-header-row">
+            <div class="card-title"><span class="step-badge">STEP 3</span> Cronologia Audit Completa</div>
+            <div class="step3-header-actions">
+              <button type="button" id="exportCsvBtn" class="gc-btn gc-btn-secondary btn-sm" disabled>Esporta CSV</button>
+              <button type="button" id="exportJsonBtn" class="gc-btn gc-btn-secondary btn-sm" disabled>Esporta JSON</button>
+            </div>
+          </div>
+
+          <div id="auditProgressBox" class="progress-box hidden">
+            <div class="progress-top">
+              <span id="auditProgressText">Preparazione query audit...</span>
+              <div class="progress-right">
+                <span id="auditProgressPct" class="mono">0%</span>
+                <button type="button" id="cancelAuditBtn" class="gc-btn gc-btn-danger btn-xs">Annulla</button>
+              </div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="auditProgressBar" style="width: 0%;"></div>
+            </div>
+            <div id="auditProgressSub" class="progress-sub"></div>
+          </div>
+
+          <div id="auditKpiGrid" class="kpi-grid hidden">
+            <div class="kpi-card">
+              <span class="kpi-label">Eventi Totali</span>
+              <strong class="kpi-value" id="kpiTotal">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Primo Evento</span>
+              <strong class="kpi-value kpi-date" id="kpiFirst">—</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Ultimo Evento</span>
+              <strong class="kpi-value kpi-date" id="kpiLast">—</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Utenti Distinti</span>
+              <strong class="kpi-value" id="kpiUsers">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Azioni Principali</span>
+              <strong class="kpi-value kpi-small" id="kpiActions">—</strong>
+            </div>
+          </div>
+
+          <div id="auditFilterBar" class="filter-bar hidden">
+            <div class="filter-item filter-search">
+              <input type="text" id="filterTextInput" class="form-input" placeholder="Filtra per utente, azione, proprietà modificata, valore, IP..." />
+            </div>
+            <div class="filter-item">
+              <select id="filterActionSelect" class="form-select">
+                <option value="ALL">Tutte le azioni</option>
+              </select>
+            </div>
+            <div class="filter-item">
+              <select id="filterServiceSelect" class="form-select">
+                <option value="ALL">Tutti i servizi</option>
+              </select>
+            </div>
+            <div class="filter-item">
+              <select id="sortOrderSelect" class="form-select">
+                <option value="DESC">Più recenti prima</option>
+                <option value="ASC">Dal più vecchio (Creazione)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="auditTableWrap" class="table-wrap hidden">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Data / Ora</th>
+                  <th>Servizio / Entità</th>
+                  <th>Azione</th>
+                  <th>Utente / Origine</th>
+                  <th>Dettagli &amp; Modifiche</th>
+                  <th style="width: 90px; text-align: right;">Azioni</th>
+                </tr>
+              </thead>
+              <tbody id="auditTableBody"></tbody>
+            </table>
+          </div>
+
+          <div id="auditEmptyState" class="empty-state hidden">
+            Nessun evento di audit trovato per questo GUID nell'intervallo selezionato.
+          </div>
+        </section>
       </section>
 
       <!-- TAB 3: Admin Data Table -->
@@ -400,7 +625,19 @@
     </div>
   </main>
 
+  <!-- Modal Dettaglio Evento Audit -->
+  <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="detailModalTitle">Dettaglio Evento Audit</h3>
+        <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="closeDetailModalBtn">Chiudi</button>
+      </div>
+      <div class="modal-body" id="detailModalBody"></div>
+    </div>
+  </div>
+
   <script src="./app.js"></script>
   <script src="./tools/participant-data.js"></script>
+  <script src="./tools/audit-explorer.js"></script>
 </body>
 </html>
