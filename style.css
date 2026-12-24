@@ -925,3 +925,129 @@ code {
 @media (max-width: 600px) {
   .filter-bar { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Dark Theme (html[data-theme="dark"])
+   ========================================================================== */
+html[data-theme="dark"] {
+  --card-bg: #111827;
+  --card-border: #1f2937;
+  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  --neutral-50: #161e2e;
+  --neutral-100: #1f2937;
+  --neutral-200: #2a3441;
+  --neutral-300: #374151;
+  --neutral-400: #6b7280;
+  --neutral-500: #9ca3af;
+  --neutral-600: #cbd5e1;
+  --neutral-700: #d1d5db;
+  --neutral-800: #e5e7eb;
+  --neutral-900: #f3f4f6;
+  --primary-subtle: rgba(37, 99, 235, 0.18);
+  --success-subtle: rgba(16, 185, 129, 0.16);
+  --warning-subtle: rgba(245, 158, 11, 0.16);
+  --danger-subtle: rgba(239, 68, 68, 0.18);
+  color-scheme: dark;
+}
+
+html[data-theme="dark"] body {
+  background: #0b0f17;
+  color: var(--neutral-900);
+}
+
+html[data-theme="dark"] .topbar {
+  background: linear-gradient(135deg, #0f172a, #1e3a8a);
+}
+
+html[data-theme="dark"] .settings-drawer {
+  background: #0f172a;
+  border-bottom-color: #1f2937;
+}
+
+html[data-theme="dark"] .form-input,
+html[data-theme="dark"] .form-select {
+  background: #1f2937;
+  border-color: #374151;
+  color: #f3f4f6;
+}
+
+html[data-theme="dark"] .tab-btn.active {
+  background: #111827;
+  color: #60a5fa;
+}
+
+html[data-theme="dark"] .tab-btn:hover {
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .result-item {
+  background: #161e2e;
+}
+
+html[data-theme="dark"] .result-item.selected {
+  background: #172554;
+}
+
+html[data-theme="dark"] .selected-object-box {
+  background: linear-gradient(180deg, #162033 0%, #111827 100%);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+html[data-theme="dark"] .pd-attr-table {
+  background: #111827;
+}
+
+html[data-theme="dark"] .pd-attr-table td.key {
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .audit-table tbody tr:hover,
+html[data-theme="dark"] .data-table tr:hover td {
+  background: #1e293b;
+}
+
+html[data-theme="dark"] .modal-dialog {
+  background: #111827;
+  border: 1px solid #1f2937;
+}
+
+html[data-theme="dark"] .alert-info {
+  color: #bfdbfe;
+  border-color: #1d4ed8;
+}
+
+html[data-theme="dark"] .alert-success {
+  color: #a7f3d0;
+  border-color: #059669;
+}
+
+html[data-theme="dark"] .alert-warning,
+html[data-theme="dark"] .cors-banner {
+  color: #fde68a;
+  border-color: #d97706;
+}
+
+html[data-theme="dark"] .alert-error {
+  color: #fecaca;
+  border-color: #dc2626;
+}
+
+html[data-theme="dark"] .diff-old {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] .diff-new {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+html[data-theme="dark"] .pd-attr-table mark {
+  background: #854d0e;
+  color: #fef08a;
+}
+
+html[data-theme="dark"] .step-badge {
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.4);
+}

@@ -21,6 +21,7 @@
 
   const DT_STORAGE_KEY = 'gc_multiclient_dt_id_v1';
   const PROXY_STORAGE_KEY = 'gc_multiclient_proxy_url_v1';
+  const THEME_STORAGE_KEY = 'gc_multiclient_theme_v1';
 
   const gcAuth = window.GCAuth.createClient({
     appKey: 'multiclient_hub',
@@ -856,9 +857,34 @@
   }
 
   // =========================================================================
+  // TEMA CHIARO / SCURO
+  // =========================================================================
+  function applyTheme(theme) {
+    const isDark = theme === 'dark';
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    const btn = $('toggleThemeBtn');
+    if (btn) btn.textContent = isDark ? 'Tema Chiaro' : 'Tema Scuro';
+  }
+
+  function initTheme() {
+    let saved = '';
+    try { saved = localStorage.getItem(THEME_STORAGE_KEY) || ''; } catch {}
+    if (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      saved = 'dark';
+    }
+    applyTheme(saved === 'dark' ? 'dark' : 'light');
+  }
+
+  // =========================================================================
   // EVENTI & INIT
   // =========================================================================
   function bindEvents() {
+    $('toggleThemeBtn').addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      const next = current === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch {}
+    });
     $('toggleSettingsBtn').addEventListener('click', () => toggleSettings());
     $('closeSettingsBtn').addEventListener('click', () => toggleSettings(false));
     $('authOpenSettingsBtn').addEventListener('click', () => toggleSettings(true));
@@ -966,6 +992,7 @@
   }
 
   async function initApp() {
+    initTheme();
     populateRegions();
     loadDatatableIdSetting();
     loadProxyUrlSetting();
