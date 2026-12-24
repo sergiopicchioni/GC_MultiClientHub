@@ -867,9 +867,19 @@
 
     const doLogin = async () => {
       clearAlerts();
+      const cfg = gcAuth.getConfig();
+      if (!cfg.clientId) {
+        showAlert('Inserisci prima il Client ID OAuth PKCE nelle Impostazioni.', 'warning');
+        toggleSettings(true);
+        return;
+      }
       try {
-        await gcAuth.login();
-        await onAuthenticatedBootstrap();
+        if (gcAuth.isInsideIframe()) {
+          await gcAuth.loginWithPopup();
+          await onAuthenticatedBootstrap();
+        } else {
+          await gcAuth.loginWithRedirect();
+        }
       } catch (err) {
         showAlert(`Login fallito: ${err.message}`, 'error');
       }
@@ -954,6 +964,15 @@
     if (gcAuth.isAuthenticated()) {
       await onAuthenticatedBootstrap();
       return;
+    }
+
+    if (gcAuth.isInsideIframe()) {
+      const auto = await gcAuth.autoLoginIfIframe();
+      if (auto.token) {
+        await onAuthenticatedBootstrap();
+        return;
+      }
+      if (auto.error) showAlert(auto.error, 'warning');
     }
 
     state.authenticated = false;
