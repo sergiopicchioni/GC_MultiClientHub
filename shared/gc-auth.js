@@ -396,6 +396,7 @@
           if (settled) return;
           settled = true;
           cleanup();
+          if (token) storeToken(token);
           resolve(token);
         }
 

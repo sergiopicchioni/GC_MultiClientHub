@@ -901,7 +901,8 @@
       }
       try {
         if (gcAuth.isInsideIframe()) {
-          await gcAuth.loginWithPopup();
+          const token = await gcAuth.loginWithPopup();
+          if (token) gcAuth.storeToken(token);
           await onAuthenticatedBootstrap();
         } else {
           await gcAuth.loginWithRedirect();
@@ -996,6 +997,7 @@
     if (gcAuth.isInsideIframe()) {
       const auto = await gcAuth.autoLoginIfIframe();
       if (auto.token) {
+        gcAuth.storeToken(auto.token);
         await onAuthenticatedBootstrap();
         return;
       }
