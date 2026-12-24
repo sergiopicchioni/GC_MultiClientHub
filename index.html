@@ -195,6 +195,9 @@
         <button type="button" class="tab-btn" data-tab="tab-audit" role="tab" aria-selected="false">
           Audit Explorer
         </button>
+        <button type="button" class="tab-btn" data-tab="tab-ops" role="tab" aria-selected="false">
+          Operational Console
+        </button>
         <button type="button" class="tab-btn tab-btn-admin" data-tab="tab-admin" role="tab" aria-selected="false">
           Admin Data Table
         </button>
@@ -546,7 +549,140 @@
         </section>
       </section>
 
-      <!-- TAB 3: Admin Data Table -->
+      <!-- TAB 3: Operational Console -->
+      <section id="tab-ops" class="tab-panel hidden" role="tabpanel">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title">Tool: Operational Console (Eventi &amp; Errori)</div>
+              <div class="card-subtitle">Consulta gli eventi operativi del cliente attivo o esegui un controllo rapido su tutti i clienti.</div>
+            </div>
+            <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsScanAllBtn">
+              Scan tutti i clienti (24h)
+            </button>
+          </div>
+
+          <div class="form-grid">
+            <label class="field">
+              <span>Periodo</span>
+              <select id="opsPeriodSel" class="form-select">
+                <option value="6h">Ultime 6 ore</option>
+                <option value="24h" selected>Ultime 24 ore</option>
+                <option value="3d">Ultimi 3 giorni</option>
+                <option value="7d">Ultimi 7 giorni</option>
+                <option value="custom">Personalizzato...</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Categoria / Servizio</span>
+              <select id="opsCategorySel" class="form-select">
+                <option value="ALL">Tutte le categorie</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Filtra codice / testo / entityId</span>
+              <input type="text" id="opsFilterInput" class="form-input" placeholder="es. ARCHITECT, 404, DataAction, conversationId..." autocomplete="off" />
+            </label>
+          </div>
+
+          <div class="form-grid hidden" id="opsCustomPeriod" style="margin-top: 12px;">
+            <label class="field">
+              <span>Da</span>
+              <input type="datetime-local" id="opsPeriodFrom" class="form-input" />
+            </label>
+            <label class="field">
+              <span>A</span>
+              <input type="datetime-local" id="opsPeriodTo" class="form-input" />
+            </label>
+          </div>
+
+          <div class="settings-actions" style="align-items: center;">
+            <button type="button" class="gc-btn gc-btn-primary" id="opsSearchBtn">Carica Eventi</button>
+            <span id="opsStatus" class="pd-status"></span>
+          </div>
+        </div>
+
+        <!-- Scan Multi-Cliente -->
+        <div class="card hidden" id="opsMultiCard">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title">Morning Check Multi-Cliente (Ultime 24h)</div>
+              <div class="card-subtitle">Riepilogo rapido eventi operativi su tutti i clienti attivi.</div>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Cliente</th>
+                  <th>Env</th>
+                  <th>Region</th>
+                  <th>Eventi 24h</th>
+                  <th>Top Codice</th>
+                  <th>Azioni</th>
+                </tr>
+              </thead>
+              <tbody id="opsMultiTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Risultati Cliente Attivo -->
+        <div class="card hidden" id="opsResultCard">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title">Eventi Operational Console</div>
+              <div class="card-subtitle" id="opsResultSubtitle">—</div>
+            </div>
+            <div class="step3-header-actions">
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsExportCsvBtn" disabled>Esporta CSV</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsExportJsonBtn" disabled>Esporta JSON</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="opsKpiGrid">
+            <div class="kpi-card">
+              <span class="kpi-label">Eventi Trovati</span>
+              <strong class="kpi-value" id="opsKpiTotal">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Codici Distinti</span>
+              <strong class="kpi-value" id="opsKpiCodes">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Top Codice</span>
+              <strong class="kpi-value kpi-small" id="opsKpiTop">—</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Ultimo Evento</span>
+              <strong class="kpi-value kpi-date" id="opsKpiLast">—</strong>
+            </div>
+          </div>
+
+          <div class="table-wrap" id="opsTableWrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Data / Ora</th>
+                  <th>Codice / Categoria</th>
+                  <th>Entità / Oggetto</th>
+                  <th>Dettagli</th>
+                  <th style="text-align: right;">Azioni / Cross-link</th>
+                </tr>
+              </thead>
+              <tbody id="opsTbody"></tbody>
+            </table>
+          </div>
+
+          <div id="opsEmptyState" class="empty-state hidden">
+            Nessun evento operativo trovato nell'intervallo selezionato.
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Admin Data Table -->
       <section id="tab-admin" class="tab-panel hidden" role="tabpanel">
         <div class="card">
           <div class="card-header-row">
@@ -673,5 +809,6 @@
   <script src="./app.js"></script>
   <script src="./tools/participant-data.js"></script>
   <script src="./tools/audit-explorer.js"></script>
+  <script src="./tools/ops-console.js"></script>
 </body>
 </html>

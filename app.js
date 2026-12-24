@@ -507,8 +507,7 @@
     return client.clientSecret;
   }
 
-  async function getClientToken(force = false) {
-    const client = state.selectedClient;
+  async function getClientTokenFor(client, force = false) {
     if (!client) throw new Error('Nessun cliente selezionato.');
     if (!client.region || !client.clientId || !client.clientSecret) {
       throw new Error('Configurazione cliente incompleta nella Data Table (region, clientId o secret mancanti).');
@@ -552,15 +551,20 @@
       clientId: client.clientId
     };
 
-    setClientConnectedUI(client, true);
+    if (state.selectedClient && state.selectedClient.key === client.key) {
+      setClientConnectedUI(client, true);
+    }
     return data.access_token;
   }
 
-  async function clientApiFetch(path, options = {}) {
-    const client = state.selectedClient;
+  async function getClientToken(force = false) {
+    return getClientTokenFor(state.selectedClient, force);
+  }
+
+  async function clientApiFetchFor(client, path, options = {}) {
     if (!client) throw new Error('Seleziona e connetti un cliente prima di eseguire il tool.');
 
-    let token = await getClientToken(false);
+    let token = await getClientTokenFor(client, false);
     const headers = Object.assign(
       options.body ? { 'Content-Type': 'application/json' } : {},
       options.headers || {},
@@ -585,7 +589,7 @@
 
     // Retry una volta in caso di 401
     if (res.status === 401) {
-      token = await getClientToken(true);
+      token = await getClientTokenFor(client, true);
       headers.Authorization = `Bearer ${token}`;
       try {
         res = await fetch(apiUrl, Object.assign({}, options, { headers }));
@@ -607,6 +611,10 @@
       throw err;
     }
     return data;
+  }
+
+  async function clientApiFetch(path, options = {}) {
+    return clientApiFetchFor(state.selectedClient, path, options);
   }
 
   // =========================================================================
@@ -1160,12 +1168,19 @@
     updateAuthUI();
   }
 
-  // API pubblica interna per i tab/tool (Step 2 e Step 3)
+  // API pubblica interna per i tab/tool
   window.MultiClientApp = {
     getActiveClient: () => state.selectedClient,
+    getClients: () => state.clients.slice(),
+    selectClientByKey: (key) => {
+      $('clientSelect').value = key;
+      updateSelectedClientUI();
+    },
+    switchTab,
     getDatatableId: () => state.datatableId,
     getClientToken,
     clientApiFetch,
+    clientApiFetchFor,
     internalApiFetch,
     reloadClients: loadClientsFromDatatable,
     showAlert

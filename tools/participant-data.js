@@ -636,6 +636,14 @@
       if (pdState.conversation) copyText(JSON.stringify(pdState.conversation, null, 2), 'JSON della conversazione copiato.');
     });
     $('pdDownloadJsonBtn').addEventListener('click', downloadJson);
+
+    window.addEventListener('mc:open-participant', (e) => {
+      const convId = e.detail && e.detail.conversationId;
+      if (!convId) return;
+      $('pdConvId').value = convId;
+      window.MultiClientApp.switchTab('tab-participant');
+      runSearch();
+    });
   }
 
   document.addEventListener('DOMContentLoaded', initParticipantTool);

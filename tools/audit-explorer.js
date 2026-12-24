@@ -1565,6 +1565,16 @@
     $('detailModal').addEventListener('click', (e) => {
       if (e.target === $('detailModal')) $('detailModal').classList.add('hidden');
     });
+
+    window.addEventListener('mc:open-audit', (e) => {
+      const guid = e.detail && e.detail.guid;
+      if (!guid) return;
+      $('objectTypeSelect').value = 'DirectGuid';
+      updateObjectTypeHint();
+      $('objectNameInput').value = guid;
+      window.MultiClientApp.switchTab('tab-audit');
+      $('objectSearchForm').dispatchEvent(new Event('submit', { cancelable: true }));
+    });
   }
 
   document.addEventListener('DOMContentLoaded', initAuditTool);
