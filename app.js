@@ -299,8 +299,29 @@
   // LETTURA DATA TABLE CLIENTI (ORG INTERNA)
   // =========================================================================
 
+  const REGION_ALIASES = {
+    'eu-west-1': 'mypurecloud.ie',
+    'eu-west-2': 'euw2.pure.cloud',
+    'eu-central-1': 'mypurecloud.de',
+    'eu-central-2': 'euc2.pure.cloud',
+    'us-east-1': 'mypurecloud.com',
+    'us-west-2': 'usw2.pure.cloud',
+    'ca-central-1': 'cac1.pure.cloud',
+    'sa-east-1': 'sae1.pure.cloud',
+    'ap-southeast-2': 'mypurecloud.com.au',
+    'ap-northeast-1': 'mypurecloud.jp',
+    'ap-northeast-2': 'apne2.pure.cloud',
+    'ap-south-1': 'aps1.pure.cloud'
+  };
+
+  function normalizeRegion(raw) {
+    let r = String(raw || '').trim().toLowerCase();
+    r = r.replace(/^https?:\/\//, '').replace(/^(api|login|apps)\./, '').replace(/\/.*$/, '');
+    return REGION_ALIASES[r] || r;
+  }
+
   function normalizeClientRow(row) {
-    const region = (row.region || row.Region || row.domain || '').trim();
+    const region = normalizeRegion(row.region || row.Region || row.domain || '');
     const clientId = (row.clientId || row.client_id || row.ClientId || '').trim();
     const clientSecret = (row.clientSecretEnc || row.clientSecret || row.secret || row.client_secret || '').trim();
     const clientName = (row.clientName || row.name || row.ClientName || row.key || '').trim();
@@ -498,7 +519,7 @@
       });
     } catch (networkErr) {
       $('corsBanner').classList.remove('hidden');
-      throw new Error('Richiesta bloccata (verifica CORS Unblock o connettività).');
+      throw new Error(`Richiesta token fallita verso ${tokenEndpoint} (${networkErr.message}). Verifica Proxy URL / CORS Unblock.`);
     }
 
     const data = await resp.json().catch(() => ({}));
@@ -523,18 +544,28 @@
 
     let token = await getClientToken(false);
     const headers = Object.assign(
-      { 'Content-Type': 'application/json' },
+      options.body ? { 'Content-Type': 'application/json' } : {},
       options.headers || {},
       { 'Authorization': `Bearer ${token}` }
     );
 
-    let res = await fetch(`https://api.${client.region}${path}`, Object.assign({}, options, { headers }));
+    const apiUrl = `https://api.${client.region}${path}`;
+    let res;
+    try {
+      res = await fetch(apiUrl, Object.assign({}, options, { headers }));
+    } catch (networkErr) {
+      throw new Error(`Errore di rete/CORS verso ${apiUrl}: ${networkErr.message}`);
+    }
 
     // Retry una volta in caso di 401
     if (res.status === 401) {
       token = await getClientToken(true);
       headers.Authorization = `Bearer ${token}`;
-      res = await fetch(`https://api.${client.region}${path}`, Object.assign({}, options, { headers }));
+      try {
+        res = await fetch(apiUrl, Object.assign({}, options, { headers }));
+      } catch (networkErr) {
+        throw new Error(`Errore di rete/CORS verso ${apiUrl}: ${networkErr.message}`);
+      }
     }
 
     const text = await res.text();
