@@ -789,6 +789,34 @@
               </table>
             </div>
           </div>
+
+          <details class="pd-advanced" style="margin-top: 18px;">
+            <summary>Permessi consigliati per gli OAuth Client (client_credentials) dei clienti</summary>
+            <div class="table-scroll" style="margin-top: 10px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Tool</th>
+                    <th>Permessi minimi Genesys Cloud</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Participant Data</strong></td>
+                    <td class="mono">conversation:communication:view, analytics:conversationDetail:view, routing:queue:view, directory:user:view</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Audit Explorer</strong></td>
+                    <td class="mono">audits:audit:view, routing:queue:view, directory:user:view, architect:flow:view, architect:datatable:view (e lettura oggetti cercati)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Operational Console</strong></td>
+                    <td class="mono">usage:event:view (o permesso Operational Events equivalente)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
         </div>
       </section>
 

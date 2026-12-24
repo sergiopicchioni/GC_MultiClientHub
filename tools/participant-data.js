@@ -24,7 +24,9 @@
     running: false,
     cancel: false,
     conversation: null,
-    source: ''
+    source: '',
+    userMap: {},
+    queueMap: {}
   };
 
   function $(id) {
@@ -341,6 +343,22 @@
 
       pdState.conversation = conv;
       pdState.source = source;
+      setStatus('Risoluzione nomi code e utenti...', 'busy');
+      const uIds = [];
+      const qIds = [];
+      (conv.participants || []).forEach((p) => {
+        if (p.userId) uIds.push(p.userId);
+        (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
+          if (seg.queueId) qIds.push(seg.queueId);
+        }));
+      });
+      const [uMap, qMap] = await Promise.all([
+        app.resolveUserNames(client, uIds),
+        app.resolveQueueNames(client, qIds)
+      ]);
+      pdState.userMap = uMap || {};
+      pdState.queueMap = qMap || {};
+
       setStatus(`Conversazione trovata (${source}).`, 'ok');
       renderResult();
     } catch (e) {
@@ -435,7 +453,13 @@
     (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
       if (seg.queueId && !queues.includes(seg.queueId)) queues.push(seg.queueId);
     }));
-    if (queues.length) lines.push(`Code (ID): ${queues.join(', ')}`);
+    if (queues.length) {
+      const qLabels = queues.map((qid) => {
+        const q = pdState.queueMap[qid];
+        return q && q.name ? `${q.name} (${qid})` : qid;
+      });
+      lines.push(`Code: ${qLabels.join(', ')}`);
+    }
     return lines;
   }
 
@@ -505,7 +529,11 @@
 
       const meta = el('div', { class: 'pd-meta' });
       meta.appendChild(el('div', { text: `Participant ID: ${p.participantId || '—'}` }));
-      if (p.userId) meta.appendChild(el('div', { text: `User ID: ${p.userId}` }));
+      if (p.userId) {
+        const u = pdState.userMap[p.userId];
+        const uLabel = u && u.name ? `${u.name}${u.email ? ` <${u.email}>` : ''} (${p.userId})` : p.userId;
+        meta.appendChild(el('div', { text: `Utente: ${uLabel}` }));
+      }
       if (range.start) meta.appendChild(el('div', { text: `Attivo dal ${fmtDate(range.start)}${range.end ? ` al ${fmtDate(range.end)}` : ''}` }));
       sessionLines(p).forEach((l) => meta.appendChild(el('div', { text: l })));
 

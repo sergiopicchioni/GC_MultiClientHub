@@ -1234,22 +1234,10 @@
   }
 
   async function resolveAuditUserNames(events) {
-    const missingIds = new Set();
-    events.forEach((ev) => {
-      const uid = ev.user?.id;
-      if (uid && !auditState.userCache[uid]) missingIds.add(uid);
-    });
-
-    const ids = Array.from(missingIds);
-    for (let i = 0; i < ids.length; i += 40) {
-      const batch = ids.slice(i, i + 40);
-      try {
-        const data = await gcFetchJson(`/api/v2/users?id=${batch.join(',')}&state=any&pageSize=50`);
-        (data.entities || []).forEach((u) => {
-          auditState.userCache[u.id] = u;
-        });
-      } catch {}
-    }
+    const client = window.MultiClientApp.getActiveClient();
+    if (!client) return;
+    const ids = events.map((ev) => ev.user?.id).filter(Boolean);
+    auditState.userCache = await window.MultiClientApp.resolveUserNames(client, ids);
   }
 
   // =========================================================================

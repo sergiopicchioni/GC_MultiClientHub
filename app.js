@@ -43,6 +43,8 @@
     clients: [],          // solo righe attive (per selettore operativo)
     selectedClient: null, // riga cliente selezionata
     clientTokens: {},     // key -> { token, expiresAt, region, clientId }
+    userCacheByClient: {},  // clientKey -> { userId: userObj }
+    queueCacheByClient: {}, // clientKey -> { queueId: queueObj }
     editingKey: null,     // key in modifica nel tab Admin
     activeTab: 'tab-participant'
   };
@@ -604,13 +606,60 @@
       try { data = JSON.parse(text); } catch { data = text; }
     }
     if (!res.ok) {
-      const msg = (data && (data.message || data.error)) || `HTTP ${res.status}`;
+      let msg = (data && (data.message || data.error)) || `HTTP ${res.status}`;
+      if (res.status === 403) {
+        const permHint = inferPermissionHint(path);
+        msg = `Permesso mancante (403 Forbidden) su "${client.clientName}": ${msg}${permHint ? ` — Verifica sul ruolo OAuth del cliente: ${permHint}` : ''}`;
+      }
       const err = new Error(msg);
       err.status = res.status;
       err.body = data;
       throw err;
     }
     return data;
+  }
+
+  function inferPermissionHint(path) {
+    const p = String(path || '').toLowerCase();
+    if (p.includes('/api/v2/conversations/')) return 'conversation:communication:view';
+    if (p.includes('/api/v2/analytics/conversations/')) return 'analytics:conversationDetail:view';
+    if (p.includes('/api/v2/audits/')) return 'audits:audit:view';
+    if (p.includes('/api/v2/usage/events')) return 'usage:event:view (Operational Console)';
+    if (p.includes('/api/v2/routing/queues')) return 'routing:queue:view';
+    if (p.includes('/api/v2/users')) return 'directory:user:view';
+    return '';
+  }
+
+  async function resolveUserNames(client, ids = []) {
+    if (!client) return {};
+    if (!state.userCacheByClient[client.key]) state.userCacheByClient[client.key] = {};
+    const cache = state.userCacheByClient[client.key];
+    const missing = Array.from(new Set(ids.filter((id) => id && !cache[id])));
+
+    for (let i = 0; i < missing.length; i += 40) {
+      const batch = missing.slice(i, i + 40);
+      try {
+        const data = await clientApiFetchFor(client, `/api/v2/users?id=${batch.join(',')}&state=any&pageSize=50`);
+        (data.entities || []).forEach((u) => { cache[u.id] = u; });
+      } catch {}
+    }
+    return cache;
+  }
+
+  async function resolveQueueNames(client, ids = []) {
+    if (!client) return {};
+    if (!state.queueCacheByClient[client.key]) state.queueCacheByClient[client.key] = {};
+    const cache = state.queueCacheByClient[client.key];
+    const missing = Array.from(new Set(ids.filter((id) => id && !cache[id])));
+
+    for (let i = 0; i < missing.length; i += 20) {
+      const batch = missing.slice(i, i + 20);
+      try {
+        const data = await clientApiFetchFor(client, `/api/v2/routing/queues?id=${batch.join(',')}&pageSize=50`);
+        (data.entities || []).forEach((q) => { cache[q.id] = q; });
+      } catch {}
+    }
+    return cache;
   }
 
   async function clientApiFetch(path, options = {}) {
@@ -1181,6 +1230,8 @@
     getClientToken,
     clientApiFetch,
     clientApiFetchFor,
+    resolveUserNames,
+    resolveQueueNames,
     internalApiFetch,
     reloadClients: loadClientsFromDatatable,
     showAlert

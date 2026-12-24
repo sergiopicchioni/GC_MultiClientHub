@@ -319,6 +319,47 @@
     }
   }
 
+  async function queryClient24hSummary(client, interval) {
+    try {
+      const agg = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/aggregates/query', {
+        method: 'POST',
+        body: JSON.stringify({
+          interval,
+          groupBy: ['eventDefinitionId']
+        })
+      });
+      const results = agg.results || [];
+      let total = 0;
+      const counts = {};
+      results.forEach((grp) => {
+        const code = (grp.group && grp.group.eventDefinitionId) || 'N/D';
+        let cnt = 0;
+        (grp.data || []).forEach((d) => {
+          (d.metrics || []).forEach((m) => {
+            cnt += Number(m.stats && m.stats.count != null ? m.stats.count : 0);
+          });
+        });
+        if (cnt > 0) {
+          total += cnt;
+          counts[code] = (counts[code] || 0) + cnt;
+        }
+      });
+      const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+      return { total, top };
+    } catch (aggErr) {
+      if (aggErr.status === 403) throw aggErr;
+      // Fallback a query dettagli se aggregates non supportato
+      const events = await queryOperationalEvents(client, interval, 2);
+      const counts = {};
+      events.forEach((ev) => {
+        const code = ev.eventDefinitionId || ev.definitionId || 'N/D';
+        counts[code] = (counts[code] || 0) + 1;
+      });
+      const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+      return { total: events.length, top };
+    }
+  }
+
   async function runMultiClientScan() {
     const app = window.MultiClientApp;
     const clients = app.getClients();
@@ -330,7 +371,7 @@
     const btn = $('opsScanAllBtn');
     btn.disabled = true;
     btn.textContent = 'Scan in corso...';
-    setStatus(`Scan 24h su ${clients.length} clienti...`, 'busy');
+    setStatus(`Scan 24h su ${clients.length} clienti (3 in parallelo)...`, 'busy');
 
     const now = Date.now();
     const interval = `${new Date(now - 24 * 3600000).toISOString()}/${new Date(now).toISOString()}`;
@@ -338,56 +379,64 @@
     tbody.textContent = '';
     $('opsMultiCard').classList.remove('hidden');
 
-    for (const client of clients) {
+    const rowsByKey = {};
+    clients.forEach((client) => {
       const tr = document.createElement('tr');
       const envCls = (client.env || '').toLowerCase();
       tr.innerHTML = `
         <td><strong>${escapeHtml(client.clientName)}</strong></td>
         <td><span class="env-badge ${escapeHtml(envCls)}">${escapeHtml(client.env || '—')}</span></td>
         <td class="mono">${escapeHtml(client.region || '—')}</td>
-        <td class="scan-count">In corso...</td>
+        <td class="scan-count">In coda...</td>
         <td class="scan-top mono">—</td>
         <td class="scan-act"></td>
       `;
       tbody.appendChild(tr);
+      rowsByKey[client.key] = tr;
+    });
 
-      try {
-        const events = await queryOperationalEvents(client, interval, 2);
-        const counts = {};
-        events.forEach((ev) => {
-          const code = ev.eventDefinitionId || ev.definitionId || 'N/D';
-          counts[code] = (counts[code] || 0) + 1;
-        });
-        const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    let cursor = 0;
+    const CONCURRENCY = Math.min(3, clients.length);
 
-        const pill = document.createElement('span');
-        pill.className = 'gc-pill ' + (events.length === 0 ? 'gc-pill-online' : (events.length < 10 ? 'gc-pill-warning' : 'gc-pill-offline'));
-        pill.textContent = String(events.length);
-        tr.querySelector('.scan-count').textContent = '';
-        tr.querySelector('.scan-count').appendChild(pill);
-        tr.querySelector('.scan-top').textContent = top ? `${top[0]} (${top[1]})` : '—';
+    async function worker() {
+      while (cursor < clients.length) {
+        const client = clients[cursor++];
+        const tr = rowsByKey[client.key];
+        tr.querySelector('.scan-count').textContent = 'In corso...';
 
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'gc-btn gc-btn-secondary btn-xs';
-        openBtn.textContent = 'Apri';
-        openBtn.addEventListener('click', () => {
-          app.selectClientByKey(client.key);
-          $('opsPeriodSel').value = '24h';
-          $('opsCustomPeriod').classList.add('hidden');
-          runSingleClientSearch();
-        });
-        tr.querySelector('.scan-act').appendChild(openBtn);
-      } catch (err) {
-        const errPill = document.createElement('span');
-        errPill.className = 'gc-pill gc-pill-offline';
-        errPill.textContent = 'Errore';
-        errPill.title = err.message;
-        tr.querySelector('.scan-count').textContent = '';
-        tr.querySelector('.scan-count').appendChild(errPill);
-        tr.querySelector('.scan-top').textContent = err.message;
+        try {
+          const { total, top } = await queryClient24hSummary(client, interval);
+          const pill = document.createElement('span');
+          pill.className = 'gc-pill ' + (total === 0 ? 'gc-pill-online' : (total < 10 ? 'gc-pill-warning' : 'gc-pill-offline'));
+          pill.textContent = String(total);
+          tr.querySelector('.scan-count').textContent = '';
+          tr.querySelector('.scan-count').appendChild(pill);
+          tr.querySelector('.scan-top').textContent = top ? `${top[0]} (${top[1]})` : '—';
+
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'gc-btn gc-btn-secondary btn-xs';
+          openBtn.textContent = 'Apri';
+          openBtn.addEventListener('click', () => {
+            app.selectClientByKey(client.key);
+            $('opsPeriodSel').value = '24h';
+            $('opsCustomPeriod').classList.add('hidden');
+            runSingleClientSearch();
+          });
+          tr.querySelector('.scan-act').appendChild(openBtn);
+        } catch (err) {
+          const errPill = document.createElement('span');
+          errPill.className = 'gc-pill gc-pill-offline';
+          errPill.textContent = 'Errore';
+          errPill.title = err.message;
+          tr.querySelector('.scan-count').textContent = '';
+          tr.querySelector('.scan-count').appendChild(errPill);
+          tr.querySelector('.scan-top').textContent = err.message;
+        }
       }
     }
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
 
     setStatus('Scan multi-cliente completato.', 'ok');
     btn.disabled = false;
