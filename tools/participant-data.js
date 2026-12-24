@@ -24,7 +24,7 @@
     running: false,
     cancel: false,
     conversation: null,
-    source: '' // 'realtime' | 'analytics'
+    source: ''
   };
 
   function $(id) {
@@ -71,22 +71,25 @@
     return (h ? `${h}h ` : '') + (h || m ? `${m}m ` : '') + `${sec}s`;
   }
 
-  function getInterval() {
+  function daysInterval(fromDaysAgo, toDaysAgo) {
+    const now = Date.now();
+    const to = new Date(now - toDaysAgo * 86400000);
+    const from = new Date(now - fromDaysAgo * 86400000);
+    return `${from.toISOString()}/${to.toISOString()}`;
+  }
+
+  function getConfiguredInterval() {
     const sel = $('pdPeriodSel').value;
-    let from;
-    let to;
+    if (sel === 'auto') return null;
     if (sel === 'custom') {
-      from = new Date($('pdPeriodFrom').value);
-      to = new Date($('pdPeriodTo').value);
+      const from = new Date($('pdPeriodFrom').value);
+      const to = new Date($('pdPeriodTo').value);
       if (isNaN(from) || isNaN(to)) throw new Error('Compila le date Da / A del periodo personalizzato.');
       if (from >= to) throw new Error('La data "Da" deve precedere la data "A".');
-    } else {
-      const days = sel.split('-').map(Number);
-      const now = Date.now();
-      to = new Date(now - days[0] * 86400000);
-      from = new Date(now - days[1] * 86400000);
+      return `${from.toISOString()}/${to.toISOString()}`;
     }
-    return `${from.toISOString()}/${to.toISOString()}`;
+    const [toDays, fromDays] = sel.split('-').map(Number);
+    return daysInterval(fromDays, toDays);
   }
 
   function checkCancel() {
@@ -97,7 +100,11 @@
     }
   }
 
-  // Normalizza la risposta di GET /api/v2/conversations/{id} nel formato analytics-like per un rendering uniforme
+  function hasAnyAttributes(conv) {
+    return (conv.participants || []).some((p) => p.attributes && Object.keys(p.attributes).length > 0);
+  }
+
+  // Normalizza la risposta di GET /api/v2/conversations/{id} nel formato analytics-like
   function normalizeRealtimeConversation(raw) {
     const participants = (raw.participants || []).map((p) => {
       const sessions = [];
@@ -152,14 +159,32 @@
   }
 
   async function fetchRealtime(convId) {
-    setStatus('Ricerca Real-time in corso...', 'busy');
+    setStatus('Step 1: Ricerca immediata (Real-time API)...', 'busy');
     const raw = await window.MultiClientApp.clientApiFetch(`/api/v2/conversations/${encodeURIComponent(convId)}`);
     return normalizeRealtimeConversation(raw);
   }
 
-  async function fetchAnalytics(convId, interval) {
+  // Query sincrona su ultimi 30 gg (copre chiamate chiuse oggi / intra-day prima che il Data Lake consolidi)
+  async function fetchAnalyticsSync30Days(convId) {
+    setStatus('Step 2: Ricerca sincrona ultimi 30 giorni...', 'busy');
+    const res = await window.MultiClientApp.clientApiFetch('/api/v2/analytics/conversations/details/query', {
+      method: 'POST',
+      body: JSON.stringify({
+        interval: daysInterval(30, 0),
+        paging: { pageSize: 10, pageNumber: 1 },
+        conversationFilters: [{
+          type: 'and',
+          predicates: [{ type: 'dimension', dimension: 'conversationId', operator: 'matches', value: convId }]
+        }]
+      })
+    });
+    const list = res.conversations || [];
+    return list.find((c) => String(c.conversationId).toLowerCase() === convId.toLowerCase()) || null;
+  }
+
+  async function fetchAnalyticsJob(convId, interval, label = '') {
     const api = window.MultiClientApp.clientApiFetch;
-    setStatus('Creazione job Analytics...', 'busy');
+    setStatus(`Step 3: Creazione job storico ${label}...`, 'busy');
 
     const job = await api('/api/v2/analytics/conversations/details/jobs', {
       method: 'POST',
@@ -183,7 +208,7 @@
       const j = await api(`/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}`);
       const st = (j && j.state) || '';
       const secs = Math.round((Date.now() - started) / 1000);
-      setStatus(`Job ${jobId.slice(0, 8)}... - stato: ${st} (${secs}s)`, 'busy');
+      setStatus(`Job storico ${label} (${jobId.slice(0, 8)}...) — stato: ${st} (${secs}s)`, 'busy');
 
       if (st === 'FULFILLED') break;
       if (st === 'FAILED' || st === 'CANCELLED' || st === 'EXPIRED') {
@@ -196,7 +221,7 @@
       await sleep(tries < 10 ? 2000 : 4000);
     }
 
-    setStatus('Lettura risultati Analytics...', 'busy');
+    setStatus('Lettura risultati Job storico...', 'busy');
     const found = [];
     let cursor = null;
     let pages = 0;
@@ -228,10 +253,10 @@
     }
 
     const mode = $('pdModeSel').value;
-    let interval = '';
+    let customInterval = null;
     if (mode !== 'realtime') {
       try {
-        interval = getInterval();
+        customInterval = getConfiguredInterval();
       } catch (err) {
         setStatus(err.message, 'err');
         return;
@@ -248,25 +273,69 @@
     try {
       let conv = null;
       let source = '';
+      let derivedInterval = null;
 
+      // 1. Real-time API (entro ~60gg)
       if (mode === 'realtime' || mode === 'auto') {
         try {
-          conv = await fetchRealtime(convId);
-          source = 'Real-time API';
+          const rtConv = await fetchRealtime(convId);
+          if (mode === 'realtime' || hasAnyAttributes(rtConv)) {
+            conv = rtConv;
+            source = 'Real-time API';
+          } else if (rtConv.conversationStart) {
+            // Risposta senza attributes: usa startTime per costruire lo slot del Job
+            const stMs = new Date(rtConv.conversationStart).getTime();
+            if (!isNaN(stMs)) {
+              derivedInterval = `${new Date(stMs - 3600000).toISOString()}/${new Date(stMs + 48 * 3600000).toISOString()}`;
+            }
+          }
         } catch (rtErr) {
           if (mode === 'realtime') throw rtErr;
-          // In modalità auto, fallback ad Analytics se 404/403/non trovata in real-time
         }
       }
 
+      // 2. Sync Analytics Query (ultimi 30 giorni)
+      if (!conv && mode === 'auto' && !derivedInterval) {
+        checkCancel();
+        try {
+          const syncConv = await fetchAnalyticsSync30Days(convId);
+          if (syncConv) {
+            conv = syncConv;
+            source = 'Analytics Sync (ultimi 30 gg)';
+          }
+        } catch {
+          // Procedi col job asincrono se sync fallisce
+        }
+      }
+
+      // 3. Analytics Details Job (storico)
       if (!conv && (mode === 'analytics' || mode === 'auto')) {
         checkCancel();
-        conv = await fetchAnalytics(convId, interval);
-        source = 'Analytics Details Job';
+        if (derivedInterval) {
+          conv = await fetchAnalyticsJob(convId, derivedInterval, '(slot da startTime)');
+          if (conv) source = 'Analytics Details Job (slot automatico)';
+        } else if (customInterval) {
+          conv = await fetchAnalyticsJob(convId, customInterval, '');
+          if (conv) source = 'Analytics Details Job';
+        } else {
+          // Scansione automatica finestre storiche
+          const windows = [
+            { label: '30–180 gg fa', interval: daysInterval(180, 30) },
+            { label: '180–365 gg fa', interval: daysInterval(365, 180) }
+          ];
+          for (const w of windows) {
+            checkCancel();
+            conv = await fetchAnalyticsJob(convId, w.interval, w.label);
+            if (conv) {
+              source = `Analytics Details Job (${w.label})`;
+              break;
+            }
+          }
+        }
       }
 
       if (!conv) {
-        setStatus('Nessuna conversazione trovata nel periodo selezionato.', 'err');
+        setStatus('Nessuna conversazione trovata negli ultimi 365 giorni (usa "Opzioni avanzate" per periodi > 1 anno).', 'err');
         return;
       }
 

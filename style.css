@@ -1051,3 +1051,15 @@ html[data-theme="dark"] .step-badge {
   color: #93c5fd;
   border-color: rgba(59, 130, 246, 0.4);
 }
+
+.pd-advanced {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--neutral-200);
+}
+.pd-advanced summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--neutral-600);
+}

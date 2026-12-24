@@ -211,52 +211,61 @@
             <span class="gc-pill" id="pdClientGuardPill">Richiede connessione cliente</span>
           </div>
 
-          <div class="form-grid">
+          <div class="search-form-grid" style="grid-template-columns: 1fr auto;">
             <label class="field">
               <span>Conversation ID (UUID) *</span>
               <input type="text" id="pdConvId" class="form-input mono" placeholder="es. 3f2a9c1e-8b47-4d6a-9e55-0c1d2e3f4a5b" autocomplete="off" spellcheck="false" />
             </label>
 
-            <label class="field">
-              <span>Modalità ricerca</span>
-              <select id="pdModeSel" class="form-select">
-                <option value="auto" selected>Auto (Real-time poi Analytics)</option>
-                <option value="realtime">Solo Real-time (in corso / recenti)</option>
-                <option value="analytics">Solo Analytics Job (storico)</option>
-              </select>
-            </label>
-
-            <label class="field" id="pdPeriodWrap">
-              <span>Periodo Analytics (inizio conversazione)</span>
-              <select id="pdPeriodSel" class="form-select">
-                <option value="0-1">Ultime 24 ore</option>
-                <option value="0-7" selected>Ultimi 7 giorni</option>
-                <option value="0-30">Ultimi 30 giorni</option>
-                <option value="0-90">Ultimi 90 giorni</option>
-                <option value="90-180">Da 90 a 180 giorni fa</option>
-                <option value="180-270">Da 180 a 270 giorni fa</option>
-                <option value="270-365">Da 270 a 365 giorni fa</option>
-                <option value="custom">Personalizzato...</option>
-              </select>
-            </label>
+            <div>
+              <button type="button" class="gc-btn gc-btn-primary btn-search" id="pdSearchBtn">Cerca participant data</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-search hidden" id="pdCancelBtn">Annulla</button>
+            </div>
           </div>
 
-          <div class="form-grid hidden" id="pdCustomPeriod" style="margin-top: 12px;">
-            <label class="field">
-              <span>Da</span>
-              <input type="datetime-local" id="pdPeriodFrom" class="form-input" />
-            </label>
-            <label class="field">
-              <span>A</span>
-              <input type="datetime-local" id="pdPeriodTo" class="form-input" />
-            </label>
-          </div>
-
-          <div class="settings-actions">
-            <button type="button" class="gc-btn gc-btn-primary" id="pdSearchBtn">Cerca participant data</button>
-            <button type="button" class="gc-btn gc-btn-secondary hidden" id="pdCancelBtn">Annulla</button>
+          <div class="settings-actions" style="margin-top: 8px; align-items: center;">
             <span id="pdJobStatus" class="pd-status"></span>
           </div>
+
+          <details class="pd-advanced">
+            <summary>Opzioni avanzate / Periodo storico (opzionale)</summary>
+            <div class="form-grid" style="margin-top: 12px;">
+              <label class="field">
+                <span>Modalità ricerca</span>
+                <select id="pdModeSel" class="form-select">
+                  <option value="auto" selected>Automatica (Real-time → Sync 30gg → Job storico)</option>
+                  <option value="realtime">Solo Real-time (GET /conversations/{id})</option>
+                  <option value="analytics">Solo Analytics Job (storico)</option>
+                </select>
+              </label>
+
+              <label class="field" id="pdPeriodWrap">
+                <span>Periodo Analytics (usato per Job manuale / oltre 365 gg)</span>
+                <select id="pdPeriodSel" class="form-select">
+                  <option value="auto" selected>Automatico (30–180 gg, poi 180–365 gg)</option>
+                  <option value="0-7">Ultimi 7 giorni</option>
+                  <option value="0-30">Ultimi 30 giorni</option>
+                  <option value="0-90">Ultimi 90 giorni</option>
+                  <option value="90-180">Da 90 a 180 giorni fa</option>
+                  <option value="180-270">Da 180 a 270 giorni fa</option>
+                  <option value="270-365">Da 270 a 365 giorni fa</option>
+                  <option value="365-455">Da 365 a 455 giorni fa</option>
+                  <option value="custom">Personalizzato...</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="form-grid hidden" id="pdCustomPeriod" style="margin-top: 12px;">
+              <label class="field">
+                <span>Da</span>
+                <input type="datetime-local" id="pdPeriodFrom" class="form-input" />
+              </label>
+              <label class="field">
+                <span>A</span>
+                <input type="datetime-local" id="pdPeriodTo" class="form-input" />
+              </label>
+            </div>
+          </details>
         </div>
 
         <!-- Risultato Participant Data -->
