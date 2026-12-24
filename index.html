@@ -606,6 +606,28 @@
             </div>
           </div>
 
+          <div class="admin-form-box">
+            <h3 class="section-sub-title">Rotazione Master Passphrase</h3>
+            <p class="card-subtitle" style="margin-bottom: 12px;">Decifra tutti i secret cifrati presenti nella Data Table con la vecchia passphrase e li ricifra con la nuova (verifica preventiva prima di salvare).</p>
+            <div class="form-grid">
+              <label class="field">
+                <span>Vecchia Passphrase *</span>
+                <input type="password" id="rotOldPass" class="form-input" placeholder="Passphrase attuale" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Nuova Passphrase *</span>
+                <input type="password" id="rotNewPass" class="form-input" placeholder="Nuova passphrase" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Conferma Nuova Passphrase *</span>
+                <input type="password" id="rotConfirmPass" class="form-input" placeholder="Ripeti nuova passphrase" autocomplete="off" />
+              </label>
+            </div>
+            <div class="settings-actions">
+              <button type="button" class="gc-btn gc-btn-secondary" id="btnRotatePassphrase">Ruota Passphrase su tutte le righe</button>
+            </div>
+          </div>
+
           <div class="admin-table-wrap">
             <div class="card-header-row" style="margin-bottom: 10px;">
               <h3 class="section-sub-title" style="margin:0;">Clienti presenti nella Data Table</h3>

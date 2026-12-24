@@ -22,6 +22,7 @@
   const DT_STORAGE_KEY = 'gc_multiclient_dt_id_v1';
   const PROXY_STORAGE_KEY = 'gc_multiclient_proxy_url_v1';
   const THEME_STORAGE_KEY = 'gc_multiclient_theme_v1';
+  const MASTER_PASS_SESSION_KEY = 'gc_multiclient_master_pass_v1';
 
   const gcAuth = window.GCAuth.createClient({
     appKey: 'multiclient_hub',
@@ -93,6 +94,22 @@
       throw err;
     }
     return data;
+  }
+
+  function saveSessionPassphrase(pass) {
+    try {
+      if (pass) sessionStorage.setItem(MASTER_PASS_SESSION_KEY, pass);
+      else sessionStorage.removeItem(MASTER_PASS_SESSION_KEY);
+    } catch {}
+  }
+
+  function loadSessionPassphrase() {
+    let saved = '';
+    try { saved = sessionStorage.getItem(MASTER_PASS_SESSION_KEY) || ''; } catch {}
+    if (saved) {
+      if ($('masterKeyInput')) $('masterKeyInput').value = saved;
+      if ($('admPassphrase')) $('admPassphrase').value = saved;
+    }
   }
 
   // =========================================================================
@@ -784,7 +801,8 @@
       let secretEnc = existing ? existing.clientSecret : '';
       if (rawSecret) {
         secretEnc = await encryptSecret(rawSecret, passphrase);
-        if (!$('masterKeyInput').value) $('masterKeyInput').value = passphrase;
+        $('masterKeyInput').value = passphrase;
+        saveSessionPassphrase(passphrase);
       }
 
       const rowPayload = {
@@ -836,6 +854,95 @@
       await loadClientsFromDatatable();
     } catch (err) {
       showAlert(`Errore eliminazione riga: ${err.message}`, 'error');
+    }
+  }
+
+  async function rotateAdminPassphrase() {
+    if (!state.datatableId) {
+      showAlert('Configura o crea prima una Data Table.', 'warning');
+      return;
+    }
+
+    const oldPass = $('rotOldPass').value;
+    const newPass = $('rotNewPass').value;
+    const confirmPass = $('rotConfirmPass').value;
+
+    if (!oldPass || !newPass) {
+      showAlert('Inserisci sia la vecchia che la nuova passphrase.', 'warning');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      showAlert('La nuova passphrase e la conferma non coincidono.', 'warning');
+      return;
+    }
+    if (oldPass === newPass) {
+      showAlert('La nuova passphrase deve essere diversa dalla precedente.', 'warning');
+      return;
+    }
+
+    const targets = state.allClients.filter((c) => c.clientSecret && c.isEncrypted);
+    if (!targets.length) {
+      showAlert('Nessun secret cifrato trovato nella Data Table da ruotare.', 'info');
+      return;
+    }
+
+    if (!window.confirm(`Vuoi ricifrare ${targets.length} client${targets.length === 1 ? 'e' : 'i'} nella Data Table con la nuova passphrase?`)) {
+      return;
+    }
+
+    const btn = $('btnRotatePassphrase');
+    btn.disabled = true;
+    btn.textContent = 'Verifica in corso...';
+    clearAlerts();
+
+    try {
+      // Fase 1: verifica preventiva decifrando tutte le righe prima di scrivere
+      const decryptedRows = [];
+      for (const c of targets) {
+        try {
+          const plain = await decryptSecret(c.clientSecret, oldPass);
+          decryptedRows.push({ client: c, plain });
+        } catch {
+          throw new Error(`Impossibile decifrare la riga "${c.key}" (${c.clientName}): vecchia passphrase errata. Nessuna modifica effettuata.`);
+        }
+      }
+
+      // Fase 2: ricifratura e aggiornamento su Data Table
+      btn.textContent = `Aggiornamento (0/${decryptedRows.length})...`;
+      const dtEncoded = encodeURIComponent(state.datatableId);
+
+      for (let i = 0; i < decryptedRows.length; i++) {
+        const { client, plain } = decryptedRows[i];
+        const newEnc = await encryptSecret(plain, newPass);
+        await internalApiFetch(`/api/v2/flows/datatables/${dtEncoded}/rows/${encodeURIComponent(client.key)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            key: client.key,
+            clientName: client.clientName,
+            env: client.env,
+            region: client.region,
+            clientId: client.clientId,
+            clientSecretEnc: newEnc,
+            active: client.active
+          })
+        });
+        btn.textContent = `Aggiornamento (${i + 1}/${decryptedRows.length})...`;
+      }
+
+      $('masterKeyInput').value = newPass;
+      $('admPassphrase').value = newPass;
+      saveSessionPassphrase(newPass);
+      $('rotOldPass').value = '';
+      $('rotNewPass').value = '';
+      $('rotConfirmPass').value = '';
+
+      await loadClientsFromDatatable();
+      showAlert(`Rotazione completata: ${decryptedRows.length} client${decryptedRows.length === 1 ? 'e aggiornato' : 'i aggiornati'} con la nuova passphrase.`, 'success');
+    } catch (err) {
+      showAlert(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Ruota Passphrase su tutte le righe';
     }
   }
 
@@ -943,6 +1050,9 @@
 
     $('logoutBtn').addEventListener('click', () => {
       gcAuth.clearToken();
+      saveSessionPassphrase('');
+      $('masterKeyInput').value = '';
+      $('admPassphrase').value = '';
       state.authenticated = false;
       state.me = null;
       state.org = null;
@@ -955,6 +1065,19 @@
 
     $('clientSelect').addEventListener('change', updateSelectedClientUI);
     $('reloadClientsBtn').addEventListener('click', loadClientsFromDatatable);
+
+    $('masterKeyInput').addEventListener('input', () => {
+      const val = $('masterKeyInput').value;
+      saveSessionPassphrase(val);
+      if ($('admPassphrase') && !$('admPassphrase').value) $('admPassphrase').value = val;
+    });
+    $('admPassphrase').addEventListener('input', () => {
+      const val = $('admPassphrase').value;
+      if (val) {
+        saveSessionPassphrase(val);
+        if ($('masterKeyInput') && !$('masterKeyInput').value) $('masterKeyInput').value = val;
+      }
+    });
 
     $('connectClientBtn').addEventListener('click', async () => {
       clearAlerts();
@@ -989,6 +1112,7 @@
     $('btnAdminSaveRow').addEventListener('click', saveAdminRow);
     $('btnAdminCancelEdit').addEventListener('click', resetAdminForm);
     $('btnAdminRefresh').addEventListener('click', loadClientsFromDatatable);
+    $('btnRotatePassphrase').addEventListener('click', rotateAdminPassphrase);
   }
 
   async function initApp() {
@@ -996,6 +1120,7 @@
     populateRegions();
     loadDatatableIdSetting();
     loadProxyUrlSetting();
+    loadSessionPassphrase();
     bindEvents();
     syncSettingsUI();
 
