@@ -1,0 +1,573 @@
+(function () {
+  'use strict';
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const POLL_TIMEOUT_MS = 180000;
+
+  const PURPOSES = {
+    customer: 'Cliente',
+    agent: 'Agente',
+    user: 'Utente',
+    acd: 'Coda (ACD)',
+    ivr: 'IVR',
+    workflow: 'Flusso (Architect)',
+    external: 'Esterno',
+    voicemail: 'Voicemail',
+    station: 'Stazione',
+    fax: 'Fax',
+    ach: 'ACH',
+    manager: 'Supervisore',
+    api: 'API'
+  };
+
+  const pdState = {
+    running: false,
+    cancel: false,
+    conversation: null,
+    source: '' // 'realtime' | 'analytics'
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function el(tag, props, children) {
+    const n = document.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach((k) => {
+        if (k === 'class') n.className = props[k];
+        else if (k === 'text') n.textContent = props[k];
+        else n.setAttribute(k, props[k]);
+      });
+    }
+    (children || []).forEach((c) => {
+      if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    });
+    return n;
+  }
+
+  function setStatus(text, kind) {
+    const s = $('pdJobStatus');
+    s.textContent = text;
+    s.className = 'pd-status' + (kind ? ` ${kind}` : '');
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return isNaN(d) ? String(iso) : d.toLocaleString('it-IT');
+  }
+
+  function fmtDuration(ms) {
+    if (ms == null || isNaN(ms) || ms < 0) return '—';
+    const s = Math.round(ms / 1000);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    return (h ? `${h}h ` : '') + (h || m ? `${m}m ` : '') + `${sec}s`;
+  }
+
+  function getInterval() {
+    const sel = $('pdPeriodSel').value;
+    let from;
+    let to;
+    if (sel === 'custom') {
+      from = new Date($('pdPeriodFrom').value);
+      to = new Date($('pdPeriodTo').value);
+      if (isNaN(from) || isNaN(to)) throw new Error('Compila le date Da / A del periodo personalizzato.');
+      if (from >= to) throw new Error('La data "Da" deve precedere la data "A".');
+    } else {
+      const days = sel.split('-').map(Number);
+      const now = Date.now();
+      to = new Date(now - days[0] * 86400000);
+      from = new Date(now - days[1] * 86400000);
+    }
+    return `${from.toISOString()}/${to.toISOString()}`;
+  }
+
+  function checkCancel() {
+    if (pdState.cancel) {
+      const e = new Error('Ricerca annullata');
+      e.cancelled = true;
+      throw e;
+    }
+  }
+
+  // Normalizza la risposta di GET /api/v2/conversations/{id} nel formato analytics-like per un rendering uniforme
+  function normalizeRealtimeConversation(raw) {
+    const participants = (raw.participants || []).map((p) => {
+      const sessions = [];
+      ['calls', 'chats', 'emails', 'messages', 'callbacks', 'videos'].forEach((mediaListKey) => {
+        (p[mediaListKey] || []).forEach((m) => {
+          sessions.push({
+            mediaType: mediaListKey.replace(/s$/, ''),
+            direction: m.direction,
+            ani: m.self && m.self.addressNormalized ? m.self.addressNormalized : (p.ani || ''),
+            dnis: m.other && m.other.addressNormalized ? m.other.addressNormalized : (p.dnis || ''),
+            segments: [{
+              segmentStart: m.connectedTime || m.startHoldTime || p.startTime,
+              segmentEnd: m.disconnectedTime || p.endTime,
+              queueId: p.queueId || (p.queue && p.queue.id) || null
+            }]
+          });
+        });
+      });
+      if (!sessions.length && (p.startTime || p.endTime || p.queueId)) {
+        sessions.push({
+          mediaType: p.mediaType || '',
+          direction: '',
+          ani: p.ani || '',
+          dnis: p.dnis || '',
+          segments: [{
+            segmentStart: p.startTime,
+            segmentEnd: p.endTime,
+            queueId: p.queueId || (p.queue && p.queue.id) || null
+          }]
+        });
+      }
+
+      return {
+        participantId: p.id,
+        participantName: p.name || p.participantName || '',
+        purpose: p.purpose,
+        userId: p.userId || (p.user && p.user.id) || '',
+        attributes: p.attributes || {},
+        sessions
+      };
+    });
+
+    const firstStart = raw.startTime || (raw.participants && raw.participants[0] && raw.participants[0].startTime) || null;
+    return {
+      conversationId: raw.id,
+      conversationStart: firstStart,
+      conversationEnd: raw.endTime || null,
+      originatingDirection: (raw.participants && raw.participants[0] && raw.participants[0].calls && raw.participants[0].calls[0] && raw.participants[0].calls[0].direction) || '',
+      participants,
+      _rawRealtime: raw
+    };
+  }
+
+  async function fetchRealtime(convId) {
+    setStatus('Ricerca Real-time in corso...', 'busy');
+    const raw = await window.MultiClientApp.clientApiFetch(`/api/v2/conversations/${encodeURIComponent(convId)}`);
+    return normalizeRealtimeConversation(raw);
+  }
+
+  async function fetchAnalytics(convId, interval) {
+    const api = window.MultiClientApp.clientApiFetch;
+    setStatus('Creazione job Analytics...', 'busy');
+
+    const job = await api('/api/v2/analytics/conversations/details/jobs', {
+      method: 'POST',
+      body: JSON.stringify({
+        interval,
+        order: 'asc',
+        conversationFilters: [{
+          type: 'and',
+          predicates: [{ type: 'dimension', dimension: 'conversationId', operator: 'matches', value: convId }]
+        }]
+      })
+    });
+
+    const jobId = job && job.jobId;
+    if (!jobId) throw new Error('Risposta Analytics senza jobId.');
+
+    const started = Date.now();
+    let tries = 0;
+    while (true) {
+      checkCancel();
+      const j = await api(`/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}`);
+      const st = (j && j.state) || '';
+      const secs = Math.round((Date.now() - started) / 1000);
+      setStatus(`Job ${jobId.slice(0, 8)}... - stato: ${st} (${secs}s)`, 'busy');
+
+      if (st === 'FULFILLED') break;
+      if (st === 'FAILED' || st === 'CANCELLED' || st === 'EXPIRED') {
+        throw new Error(`Job terminato con stato ${st}${j.errorMessage ? `: ${j.errorMessage}` : ''}`);
+      }
+      if (Date.now() - started > POLL_TIMEOUT_MS) {
+        throw new Error(`Timeout job Analytics dopo ${POLL_TIMEOUT_MS / 1000}s (stato: ${st}).`);
+      }
+      tries++;
+      await sleep(tries < 10 ? 2000 : 4000);
+    }
+
+    setStatus('Lettura risultati Analytics...', 'busy');
+    const found = [];
+    let cursor = null;
+    let pages = 0;
+    do {
+      checkCancel();
+      const q = `?pageSize=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const r = await api(`/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}/results${q}`);
+      (r.conversations || []).forEach((c) => found.push(c));
+      cursor = r.cursor || null;
+      pages++;
+    } while (cursor && pages < 50);
+
+    return found.find((c) => String(c.conversationId).toLowerCase() === convId.toLowerCase()) || null;
+  }
+
+  async function runSearch() {
+    if (pdState.running) return;
+    const app = window.MultiClientApp;
+    const client = app.getActiveClient();
+    if (!client) {
+      app.showAlert('Seleziona un cliente dalla barra superiore prima di cercare.', 'warning');
+      return;
+    }
+
+    const convId = $('pdConvId').value.trim();
+    if (!UUID_RE.test(convId)) {
+      setStatus('Conversation ID non valido (atteso UUID).', 'err');
+      return;
+    }
+
+    const mode = $('pdModeSel').value;
+    let interval = '';
+    if (mode !== 'realtime') {
+      try {
+        interval = getInterval();
+      } catch (err) {
+        setStatus(err.message, 'err');
+        return;
+      }
+    }
+
+    pdState.running = true;
+    pdState.cancel = false;
+    $('pdSearchBtn').disabled = true;
+    $('pdCancelBtn').classList.remove('hidden');
+    $('pdResultCard').classList.add('hidden');
+    pdState.conversation = null;
+
+    try {
+      let conv = null;
+      let source = '';
+
+      if (mode === 'realtime' || mode === 'auto') {
+        try {
+          conv = await fetchRealtime(convId);
+          source = 'Real-time API';
+        } catch (rtErr) {
+          if (mode === 'realtime') throw rtErr;
+          // In modalità auto, fallback ad Analytics se 404/403/non trovata in real-time
+        }
+      }
+
+      if (!conv && (mode === 'analytics' || mode === 'auto')) {
+        checkCancel();
+        conv = await fetchAnalytics(convId, interval);
+        source = 'Analytics Details Job';
+      }
+
+      if (!conv) {
+        setStatus('Nessuna conversazione trovata nel periodo selezionato.', 'err');
+        return;
+      }
+
+      pdState.conversation = conv;
+      pdState.source = source;
+      setStatus(`Conversazione trovata (${source}).`, 'ok');
+      renderResult();
+    } catch (e) {
+      if (e.cancelled) {
+        setStatus('Ricerca annullata.', '');
+      } else {
+        setStatus(`Errore: ${e.message}`, 'err');
+        app.showAlert(`Errore ricerca Participant Data: ${e.message}`, 'error');
+      }
+    } finally {
+      pdState.running = false;
+      $('pdSearchBtn').disabled = false;
+      $('pdCancelBtn').classList.add('hidden');
+    }
+  }
+
+  // =========================================================================
+  // RENDERING RISULTATI
+  // =========================================================================
+  function attrEntries(p) {
+    const a = p.attributes || {};
+    return Object.keys(a).sort((x, y) => x.localeCompare(y)).map((k) => [k, a[k]]);
+  }
+
+  function purposeLabel(p) {
+    return PURPOSES[p] || p || 'sconosciuto';
+  }
+
+  function purposeClass(p) {
+    return ['customer', 'agent', 'user', 'acd', 'ivr', 'workflow'].includes(p) ? p : 'other';
+  }
+
+  function highlight(text, term) {
+    const frag = document.createDocumentFragment();
+    if (!term) {
+      frag.appendChild(document.createTextNode(text));
+      return frag;
+    }
+    const lower = text.toLowerCase();
+    let i = 0;
+    let idx;
+    while ((idx = lower.indexOf(term, i)) !== -1) {
+      if (idx > i) frag.appendChild(document.createTextNode(text.slice(i, idx)));
+      frag.appendChild(el('mark', { text: text.slice(idx, idx + term.length) }));
+      i = idx + term.length;
+    }
+    if (i < text.length) frag.appendChild(document.createTextNode(text.slice(i)));
+    return frag;
+  }
+
+  function valueNode(v, term) {
+    const s = v == null ? '' : String(v);
+    const t = s.trim();
+    if (t && (t[0] === '{' || t[0] === '[')) {
+      try {
+        const pretty = JSON.stringify(JSON.parse(t), null, 2);
+        const pre = el('pre');
+        pre.appendChild(highlight(pretty, term));
+        return pre;
+      } catch {}
+    }
+    return highlight(s, term);
+  }
+
+  function matches(k, v, term) {
+    if (!term) return true;
+    return String(k).toLowerCase().includes(term) || String(v == null ? '' : v).toLowerCase().includes(term);
+  }
+
+  function participantRange(p) {
+    let min = null;
+    let max = null;
+    (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
+      if (seg.segmentStart && (!min || seg.segmentStart < min)) min = seg.segmentStart;
+      if (seg.segmentEnd && (!max || seg.segmentEnd > max)) max = seg.segmentEnd;
+    }));
+    return { start: min, end: max };
+  }
+
+  function sessionLines(p) {
+    const lines = [];
+    (p.sessions || []).forEach((s) => {
+      const parts = [];
+      if (s.mediaType) parts.push(s.mediaType);
+      if (s.direction) parts.push(s.direction);
+      let line = parts.join(' · ');
+      if (s.ani || s.dnis) line += `${line ? ' · ' : ''}${s.ani || '?'} → ${s.dnis || '?'}`;
+      if (s.flow && s.flow.flowName) line += `${line ? ' · ' : ''}flow: ${s.flow.flowName}`;
+      if (line) lines.push(line);
+    });
+    const queues = [];
+    (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
+      if (seg.queueId && !queues.includes(seg.queueId)) queues.push(seg.queueId);
+    }));
+    if (queues.length) lines.push(`Code (ID): ${queues.join(', ')}`);
+    return lines;
+  }
+
+  function renderSummary(conv) {
+    const parts = conv.participants || [];
+    const withData = parts.filter((p) => attrEntries(p).length > 0).length;
+    const dur = (conv.conversationStart && conv.conversationEnd)
+      ? fmtDuration(new Date(conv.conversationEnd) - new Date(conv.conversationStart))
+      : '—';
+
+    const items = [
+      ['Conversation ID', conv.conversationId],
+      ['Inizio', fmtDate(conv.conversationStart)],
+      ['Fine', fmtDate(conv.conversationEnd)],
+      ['Durata', dur],
+      ['Direzione', conv.originatingDirection || '—'],
+      ['Partecipanti', `${parts.length} (${withData} con participant data)`]
+    ];
+
+    const box = $('pdSummary');
+    box.textContent = '';
+    items.forEach(([k, v]) => {
+      box.appendChild(el('div', { class: 'item' }, [
+        el('div', { class: 'k', text: k }),
+        el('div', { class: 'v', text: String(v) })
+      ]));
+    });
+  }
+
+  function renderParticipants() {
+    const conv = pdState.conversation;
+    const box = $('pdParticipants');
+    box.textContent = '';
+    if (!conv) return;
+
+    const term = $('pdFilterInput').value.trim().toLowerCase();
+    const only = $('pdOnlyWithData').checked;
+    const view = $('pdViewSel').value;
+    const parts = conv.participants || [];
+
+    const rows = [];
+    let shown = 0;
+
+    parts.forEach((p) => {
+      const all = attrEntries(p);
+      const entries = all.filter(([k, v]) => matches(k, v, term));
+      if (only && all.length === 0) return;
+      if (term && entries.length === 0) return;
+      shown++;
+
+      const label = p.participantName || purposeLabel(p.purpose);
+      entries.forEach(([k, v]) => rows.push({ who: label, purpose: p.purpose, key: k, value: v }));
+      if (view === 'table') return;
+
+      const range = participantRange(p);
+      const head = el('div', { class: 'pd-head' }, [
+        el('span', { class: `pd-role-pill ${purposeClass(p.purpose)}`, text: purposeLabel(p.purpose) }),
+        el('span', { class: 'pd-pname', text: p.participantName || '(senza nome)' }),
+        el('span', { class: 'pd-spacer' })
+      ]);
+
+      if (all.length) {
+        const copyBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-sm', text: 'Copia attributi' });
+        copyBtn.addEventListener('click', () => copyText(JSON.stringify(p.attributes, null, 2), `Attributi di ${label} copiati.`));
+        head.appendChild(copyBtn);
+      }
+
+      const meta = el('div', { class: 'pd-meta' });
+      meta.appendChild(el('div', { text: `Participant ID: ${p.participantId || '—'}` }));
+      if (p.userId) meta.appendChild(el('div', { text: `User ID: ${p.userId}` }));
+      if (range.start) meta.appendChild(el('div', { text: `Attivo dal ${fmtDate(range.start)}${range.end ? ` al ${fmtDate(range.end)}` : ''}` }));
+      sessionLines(p).forEach((l) => meta.appendChild(el('div', { text: l })));
+
+      const card = el('div', { class: 'pd-card' }, [head, meta]);
+
+      if (entries.length) {
+        const tbody = el('tbody');
+        entries.forEach(([k, v]) => {
+          const kt = el('td', { class: 'key' });
+          kt.appendChild(highlight(k, term));
+          const vt = el('td', { class: 'val' });
+          vt.appendChild(valueNode(v, term));
+          tbody.appendChild(el('tr', null, [kt, vt]));
+        });
+        card.appendChild(el('table', { class: 'pd-attr-table' }, [
+          el('thead', null, [el('tr', null, [el('th', { text: 'Attributo' }), el('th', { text: 'Valore' })])]),
+          tbody
+        ]));
+      } else {
+        card.appendChild(el('div', { class: 'pd-empty', text: 'Nessun participant data per questo partecipante.' }));
+      }
+      box.appendChild(card);
+    });
+
+    if (view === 'table') {
+      if (rows.length) {
+        const tbody = el('tbody');
+        rows.forEach((r) => {
+          const wt = el('td', null, [
+            el('span', { class: `pd-role-pill ${purposeClass(r.purpose)}`, text: purposeLabel(r.purpose) }),
+            ` ${r.who}`
+          ]);
+          const kt = el('td', { class: 'key' });
+          kt.appendChild(highlight(r.key, term));
+          const vt = el('td', { class: 'val' });
+          vt.appendChild(valueNode(r.value, term));
+          tbody.appendChild(el('tr', null, [wt, kt, vt]));
+        });
+        box.appendChild(el('table', { class: 'pd-attr-table' }, [
+          el('thead', null, [el('tr', null, [el('th', { text: 'Partecipante' }), el('th', { text: 'Attributo' }), el('th', { text: 'Valore' })])]),
+          tbody
+        ]));
+      } else {
+        box.appendChild(el('div', { class: 'pd-empty', text: term ? 'Nessun attributo corrisponde al filtro.' : 'Nessun participant data in questa conversazione.' }));
+      }
+    } else if (!shown) {
+      box.appendChild(el('div', { class: 'pd-empty', text: term ? 'Nessun partecipante corrisponde al filtro.' : 'Nessun partecipante da mostrare.' }));
+    }
+  }
+
+  function renderResult() {
+    const conv = pdState.conversation;
+    const client = window.MultiClientApp.getActiveClient();
+    $('pdSourceLabel').textContent = `Fonte: ${pdState.source} · Cliente: ${client ? client.clientName : '—'}`;
+    if (client && client.region) {
+      $('pdOpenGenesysLink').href = `https://apps.${client.region}/directory/#/engage/admin/interactions/${encodeURIComponent(conv.conversationId)}`;
+      $('pdOpenGenesysLink').classList.remove('hidden');
+    } else {
+      $('pdOpenGenesysLink').classList.add('hidden');
+    }
+
+    renderSummary(conv);
+    renderParticipants();
+    $('pdRawJson').textContent = JSON.stringify(conv, null, 2);
+    $('pdResultCard').classList.remove('hidden');
+    $('pdResultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function copyText(text, okMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      window.MultiClientApp.showAlert(okMsg, 'success');
+    } catch {
+      window.MultiClientApp.showAlert('Copia negli appunti non riuscita.', 'warning');
+    }
+  }
+
+  function downloadJson() {
+    if (!pdState.conversation) return;
+    const blob = new Blob([JSON.stringify(pdState.conversation, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `conversation-${pdState.conversation.conversationId}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function pad(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function toLocalInput(d) {
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function initParticipantTool() {
+    const now = new Date();
+    $('pdPeriodTo').value = toLocalInput(now);
+    $('pdPeriodFrom').value = toLocalInput(new Date(now.getTime() - 7 * 86400000));
+
+    $('pdModeSel').addEventListener('change', () => {
+      const isRt = $('pdModeSel').value === 'realtime';
+      $('pdPeriodWrap').classList.toggle('hidden', isRt);
+      if (isRt) $('pdCustomPeriod').classList.add('hidden');
+      else $('pdCustomPeriod').classList.toggle('hidden', $('pdPeriodSel').value !== 'custom');
+    });
+
+    $('pdPeriodSel').addEventListener('change', () => {
+      $('pdCustomPeriod').classList.toggle('hidden', $('pdPeriodSel').value !== 'custom');
+    });
+
+    $('pdSearchBtn').addEventListener('click', runSearch);
+    $('pdConvId').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runSearch();
+    });
+    $('pdCancelBtn').addEventListener('click', () => {
+      pdState.cancel = true;
+    });
+
+    $('pdFilterInput').addEventListener('input', renderParticipants);
+    $('pdViewSel').addEventListener('change', renderParticipants);
+    $('pdOnlyWithData').addEventListener('change', renderParticipants);
+
+    $('pdCopyJsonBtn').addEventListener('click', () => {
+      if (pdState.conversation) copyText(JSON.stringify(pdState.conversation, null, 2), 'JSON della conversazione copiato.');
+    });
+    $('pdDownloadJsonBtn').addEventListener('click', downloadJson);
+  }
+
+  document.addEventListener('DOMContentLoaded', initParticipantTool);
+})();

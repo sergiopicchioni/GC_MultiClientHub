@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Genesys Cloud - Participant Data conversazione</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --border:#2a2f3a;
+    --text:#e7e9ee; --muted:#9aa3b2; --accent:#4f8cff; --accent-d:#3a6fd6;
+    --ok:#3ecf8e; --err:#ff5d5d; --warn:#e8b339;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0 auto; background:var(--bg); color:var(--text);
+    font-family: Segoe UI, Arial, sans-serif; font-size:14px; line-height:1.4;
+    padding:24px; max-width:1060px;
+  }
+  h1{font-size:20px; margin-bottom:4px;}
+  .sub{color:var(--muted); margin-bottom:20px;}
+  .card{background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px 18px; margin-bottom:16px;}
+  .card h2{font-size:15px; margin:0 0 12px 0; display:flex; align-items:center; gap:8px;}
+  .card h2 .n{background:var(--accent); color:#fff; border-radius:50%; width:22px; height:22px; display:inline-flex; align-items:center; justify-content:center; font-size:12px; flex:none;}
+  label{display:block; font-size:12px; color:var(--muted); margin:10px 0 4px;}
+  input[type=text], input[type=password], input[type=datetime-local], select{
+    width:100%; background:var(--panel2); border:1px solid var(--border); color:var(--text);
+    border-radius:6px; padding:8px 10px; font-size:13px; font-family:inherit;
+  }
+  .row{display:flex; gap:12px; flex-wrap:wrap;}
+  .row > div{flex:1; min-width:180px;}
+  button{background:var(--accent); color:#fff; border:none; border-radius:6px; padding:9px 14px; font-size:13px; cursor:pointer; margin-top:12px; margin-right:8px;}
+  button:hover{background:var(--accent-d);}
+  button.secondary{background:var(--panel2); border:1px solid var(--border);}
+  button.secondary:hover{background:#262b36;}
+  button.danger{background:#5a2323;}
+  button.small{padding:4px 9px; font-size:12px; margin:0;}
+  button:disabled{opacity:0.45; cursor:not-allowed;}
+  .hint{color:var(--muted); font-size:12px; margin-top:6px;}
+  .warn-box{background:#2a2310; border:1px solid var(--warn); color:#f0d48a; border-radius:8px; padding:10px 12px; font-size:12.5px; margin-bottom:16px;}
+  .info-box{background:#101d33; border:1px solid #2c4f8f; color:#a9c6f5; border-radius:8px; padding:10px 12px; font-size:12.5px; margin-top:12px;}
+  .status-dot{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted);}
+  .status-dot.ok{background:var(--ok);} .status-dot.err{background:var(--err);}
+  code{background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:12px;}
+  #log{background:#0a0b0e; border:1px solid var(--border); border-radius:8px; padding:10px 12px; height:200px; overflow-y:auto; font-family:Consolas, monospace; font-size:12.5px; white-space:pre-wrap;}
+  .log-info{color:#c9ccd4;} .log-success{color:var(--ok);} .log-error{color:var(--err);} .log-warn{color:var(--warn);}
+
+  #jobStatus{margin-top:12px; font-size:13px; color:var(--muted);}
+  #jobStatus.ok{color:var(--ok);} #jobStatus.err{color:var(--err);} #jobStatus.busy{color:var(--accent);}
+
+  .summary{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin-bottom:14px;}
+  .summary .item{background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:8px 10px;}
+  .summary .k{font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em;}
+  .summary .v{font-size:13px; margin-top:2px; word-break:break-all;}
+  .toolbar{display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px;}
+  .toolbar input[type=text]{flex:1; min-width:200px; width:auto;}
+  .toolbar select{width:auto;}
+  .toolbar label.chk{display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--text);}
+  .toolbar button{margin:0;}
+
+  .pcard{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:12px;}
+  .phead{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+  .pill{display:inline-block; border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; border:1px solid transparent;}
+  .pill.customer{background:#1b2b4a; color:#8db4ff; border-color:#2c4f8f;}
+  .pill.agent,.pill.user{background:#16342a; color:#6fe0ae; border-color:#25664d;}
+  .pill.acd{background:#3a2c12; color:#f0c36a; border-color:#7a5a1e;}
+  .pill.ivr,.pill.workflow{background:#2f1f45; color:#c9a2f5; border-color:#5b3a8a;}
+  .pill.other{background:#262b36; color:var(--muted); border-color:var(--border);}
+  .pname{font-weight:600; font-size:14px;}
+  .pmeta{color:var(--muted); font-size:12px; margin-top:4px;}
+  .pmeta div{margin-top:2px; word-break:break-all;}
+  .spacer{flex:1;}
+  table{width:100%; border-collapse:collapse; font-size:12.5px; margin-top:10px;}
+  th,td{border:1px solid var(--border); padding:6px 9px; text-align:left; vertical-align:top;}
+  th{background:#191d25; color:var(--muted); font-weight:600;}
+  td.key{font-family:Consolas, monospace; white-space:nowrap; width:1%; color:#9ec1ff;}
+  td.val{word-break:break-word; white-space:pre-wrap;}
+  td.val pre{margin:0; font-family:Consolas, monospace; font-size:12px; white-space:pre-wrap;}
+  mark{background:#6b5410; color:#ffe9a3; border-radius:2px; padding:0 1px;}
+  .empty{color:var(--muted); font-style:italic; margin-top:10px; font-size:12.5px;}
+  details.raw{margin-top:14px;}
+  details.raw summary{cursor:pointer; color:var(--muted); font-size:12.5px;}
+  details.raw pre{background:#0a0b0e; border:1px solid var(--border); border-radius:8px; padding:10px 12px; max-height:380px; overflow:auto; font-size:12px; font-family:Consolas, monospace;}
+  .hidden{display:none;}
+</style>
+</head>
+<body>
+
+<h1>Genesys Cloud &mdash; Participant Data di una conversazione</h1>
+<div class="sub">Cerca una conversazione tramite il suo Conversation ID con il job asincrono <em>Analytics Conversation Details</em> e mostra in forma leggibile i participant data (attributi) di ogni partecipante.</div>
+
+<div class="warn-box">
+  <b>Attenzione / Privacy:</b> Client ID e Client Secret vengono salvati solo nel <i>localStorage</i> di questo browser (se premi "Salva credenziali") e inviati esclusivamente a <code>login.&lt;region&gt;</code> / <code>api.&lt;region&gt;</code> di Genesys Cloud. Il browser blocca di base la richiesta del token: serve l'estensione <b>CORS Unblock</b> attiva.
+</div>
+
+<!-- 1. CONNESSIONE -->
+<div class="card">
+  <h2><span class="n">1</span> Connessione a Genesys Cloud</h2>
+  <div class="row">
+    <div>
+      <label>Region</label>
+      <select id="cfgRegion"></select>
+    </div>
+    <div>
+      <label>Client ID</label>
+      <input type="text" id="cfgClientId" autocomplete="off">
+    </div>
+    <div>
+      <label>Client Secret</label>
+      <input type="password" id="cfgClientSecret" autocomplete="off">
+    </div>
+  </div>
+  <button id="btnSaveConfig">Salva credenziali</button>
+  <button class="secondary" id="btnTestAuth">Testa autenticazione</button>
+  <button class="danger" id="btnClearConfig">Cancella credenziali salvate</button>
+  <div class="hint" id="authStatus"><span class="status-dot" id="authDot"></span><span id="authText">Non autenticato</span></div>
+  <div class="warn-box" id="corsHint" style="display:none; margin-top:10px;">
+    <b>Autenticazione fallita.</b> Il browser blocca di base la richiesta diretta del token a Genesys Cloud (il suo endpoint di login non invia gli header CORS). Attiva l'estensione <b>CORS Unblock</b> nel browser e riprova "Testa autenticazione".
+  </div>
+  <div class="hint">L'OAuth client deve avere un ruolo con il permesso <code>analytics:conversationDetail:view</code>.</div>
+</div>
+
+<!-- 2. RICERCA -->
+<div class="card">
+  <h2><span class="n">2</span> Ricerca conversazione</h2>
+  <div class="row">
+    <div style="flex:2; min-width:300px;">
+      <label>Conversation ID</label>
+      <input type="text" id="convId" placeholder="es. 3f2a9c1e-8b47-4d6a-9e55-0c1d2e3f4a5b" autocomplete="off" spellcheck="false">
+    </div>
+    <div>
+      <label>Periodo in cui cercare (data di inizio della conversazione)</label>
+      <select id="periodSel">
+        <option value="0-1">Ultime 24 ore</option>
+        <option value="0-7" selected>Ultimi 7 giorni</option>
+        <option value="0-30">Ultimi 30 giorni</option>
+        <option value="0-90">Ultimi 90 giorni</option>
+        <option value="90-180">Da 90 a 180 giorni fa</option>
+        <option value="180-270">Da 180 a 270 giorni fa</option>
+        <option value="270-365">Da 270 a 365 giorni fa</option>
+        <option value="365-455">Da 365 a 455 giorni fa</option>
+        <option value="custom">Personalizzato...</option>
+      </select>
+    </div>
+  </div>
+  <div class="row hidden" id="customPeriod">
+    <div><label>Da</label><input type="datetime-local" id="periodFrom"></div>
+    <div><label>A</label><input type="datetime-local" id="periodTo"></div>
+  </div>
+  <button id="btnSearch">Cerca participant data</button>
+  <button class="secondary hidden" id="btnCancel">Annulla</button>
+  <div id="jobStatus"></div>
+  <div class="hint">Il job asincrono viene creato, controllato fino al completamento (di solito pochi secondi) e poi ne vengono letti i risultati. La conversazione deve essere terminata da qualche minuto per comparire nei dati analytics.</div>
+</div>
+
+<!-- 3. RISULTATO -->
+<div class="card hidden" id="resultCard">
+  <h2><span class="n">3</span> Risultato</h2>
+  <div class="summary" id="summary"></div>
+  <div class="toolbar">
+    <input type="text" id="filterInput" placeholder="Filtra per nome o valore dell'attributo...">
+    <select id="viewSel">
+      <option value="cards">Vista per partecipante</option>
+      <option value="table">Tabella unica</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="onlyWithData"> Solo partecipanti con dati</label>
+    <button class="secondary small" id="btnCopyJson">Copia JSON</button>
+    <button class="secondary small" id="btnDownloadJson">Scarica JSON</button>
+  </div>
+  <div id="participants"></div>
+  <details class="raw">
+    <summary>Mostra JSON grezzo della conversazione</summary>
+    <pre id="rawJson"></pre>
+  </details>
+</div>
+
+<!-- LOG -->
+<div class="card">
+  <h2>Log</h2>
+  <div id="log"></div>
+  <button class="secondary" id="btnClearLog">Pulisci log</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  const REGIONS = [
+    { key:"eu_west_1",      label:"EU West 1 (Dublin, Ireland)",  domain:"mypurecloud.ie" },
+    { key:"eu_west_2",      label:"EU West 2 (London, UK)",       domain:"euw2.pure.cloud" },
+    { key:"eu_central_1",   label:"EU Central 1 (Frankfurt, DE)", domain:"mypurecloud.de" },
+    { key:"eu_central_2",   label:"EU Central 2 (Zurich, CH)",    domain:"euc2.pure.cloud" },
+    { key:"us_east_1",      label:"US East 1 (Virginia, US)",     domain:"mypurecloud.com" },
+    { key:"us_west_2",      label:"US West 2 (Oregon, US)",       domain:"usw2.pure.cloud" },
+    { key:"ca_central_1",   label:"CA Central 1 (Canada)",        domain:"cac1.pure.cloud" },
+    { key:"sa_east_1",      label:"SA East 1 (Sao Paulo, BR)",    domain:"sae1.pure.cloud" },
+    { key:"ap_southeast_2", label:"AP Southeast 2 (Sydney, AU)",  domain:"mypurecloud.com.au" },
+    { key:"ap_northeast_1", label:"AP Northeast 1 (Tokyo, JP)",   domain:"mypurecloud.jp" },
+    { key:"ap_northeast_2", label:"AP Northeast 2 (Seoul, KR)",   domain:"apne2.pure.cloud" },
+    { key:"ap_south_1",     label:"AP South 1 (Mumbai, IN)",      domain:"aps1.pure.cloud" }
+  ];
+  // Chiave dedicata a questa pagina: le credenziali non sono condivise con engie_bulk_user_create.html.
+  const CONFIG_KEY = "engieConversationParticipantData_v1";
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const POLL_TIMEOUT_MS = 180000;
+
+  const PURPOSES = {
+    customer:"Cliente", agent:"Agente", user:"Utente", acd:"Coda (ACD)", ivr:"IVR",
+    workflow:"Flusso (Architect)", external:"Esterno", voicemail:"Voicemail",
+    station:"Stazione", fax:"Fax", ach:"ACH", manager:"Supervisore", api:"API"
+  };
+
+  const state = { token:null, tokenExpiry:0, tokenRegion:null, conversation:null, running:false, cancel:false };
+
+  // ---------- utils ----------
+  function $(id){ return document.getElementById(id); }
+  function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+  function el(tag, props, children){
+    const n = document.createElement(tag);
+    if(props){
+      Object.keys(props).forEach(k=>{
+        if(k === "class"){ n.className = props[k]; }
+        else if(k === "text"){ n.textContent = props[k]; }
+        else if(k === "title"){ n.title = props[k]; }
+        else { n.setAttribute(k, props[k]); }
+      });
+    }
+    (children || []).forEach(c=>{ if(c != null) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+
+  function log(msg, level){
+    const box = $("log");
+    const line = document.createElement("div");
+    line.className = "log-" + (level || "info");
+    line.textContent = "[" + new Date().toLocaleTimeString() + "] " + msg;
+    box.appendChild(line);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function describeError(e){
+    if(e && e.status){
+      let b = "";
+      try{ b = typeof e.body === "string" ? e.body : (e.body && (e.body.message || JSON.stringify(e.body))) || ""; }catch(_){}
+      return "HTTP " + e.status + (b ? " - " + b : "");
+    }
+    return (e && e.message) ? e.message : String(e);
+  }
+
+  function regionByKey(k){ return REGIONS.find(r=>r.key === k) || REGIONS[0]; }
+
+  function fmtDate(iso){
+    if(!iso) return "-";
+    const d = new Date(iso);
+    if(isNaN(d)) return String(iso);
+    return d.toLocaleString("it-IT");
+  }
+
+  function fmtDuration(ms){
+    if(ms == null || isNaN(ms) || ms < 0) return "-";
+    const s = Math.round(ms / 1000);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return (h ? h + "h " : "") + (h || m ? m + "m " : "") + sec + "s";
+  }
+
+  // ---------- config ----------
+  function readStored(){
+    try{ return JSON.parse(localStorage.getItem(CONFIG_KEY) || "{}") || {}; }catch(_){ return {}; }
+  }
+
+  function populateRegions(){
+    const sel = $("cfgRegion");
+    REGIONS.forEach(r=>{ sel.appendChild(el("option", { value:r.key, text:r.label })); });
+  }
+
+  function fillForm(){
+    const c = readStored();
+    $("cfgRegion").value = c.region || "eu_west_1";
+    $("cfgClientId").value = c.clientId || "";
+    $("cfgClientSecret").value = c.clientSecret || "";
+  }
+
+  function formCfg(){
+    return {
+      region: $("cfgRegion").value,
+      clientId: $("cfgClientId").value.trim(),
+      clientSecret: $("cfgClientSecret").value
+    };
+  }
+
+  function saveConfig(){
+    // unisce ai valori già salvati per non perdere i parametri dell'altra pagina
+    const merged = Object.assign(readStored(), formCfg());
+    try{
+      localStorage.setItem(CONFIG_KEY, JSON.stringify(merged));
+      log("Credenziali salvate localmente.", "success");
+    }catch(_){
+      log("Impossibile salvare nel localStorage di questo browser.", "warn");
+    }
+  }
+
+  function clearConfig(){
+    const c = readStored();
+    delete c.clientId; delete c.clientSecret;
+    try{ localStorage.setItem(CONFIG_KEY, JSON.stringify(c)); }catch(_){}
+    $("cfgClientId").value = ""; $("cfgClientSecret").value = "";
+    state.token = null;
+    setAuth(false, "Credenziali cancellate");
+    log("Credenziali salvate cancellate.", "warn");
+  }
+
+  function setAuth(ok, text){
+    $("authDot").className = "status-dot" + (ok === true ? " ok" : ok === false ? " err" : "");
+    $("authText").textContent = text;
+  }
+
+  // ---------- genesys api ----------
+  async function getToken(force){
+    const cfg = formCfg();
+    if(!cfg.clientId || !cfg.clientSecret){ throw new Error("Client ID / Client Secret non impostati"); }
+    if(!force && state.token && state.tokenExpiry > Date.now() + 5000 && state.tokenRegion === cfg.region){
+      return state.token;
+    }
+    const domain = regionByKey(cfg.region).domain;
+    let resp;
+    try{
+      resp = await fetch("https://login." + domain + "/oauth/token", {
+        method:"POST",
+        headers:{
+          "Authorization":"Basic " + btoa(cfg.clientId + ":" + cfg.clientSecret),
+          "Content-Type":"application/x-www-form-urlencoded"
+        },
+        body:"grant_type=client_credentials"
+      });
+      $("corsHint").style.display = "none";
+    }catch(networkErr){
+      $("corsHint").style.display = "block";
+      throw networkErr;
+    }
+    const text = await resp.text();
+    let data; try{ data = JSON.parse(text); }catch(_){ data = text; }
+    if(!resp.ok){
+      const err = new Error("Token error " + resp.status);
+      err.status = resp.status; err.body = data;
+      throw err;
+    }
+    state.token = data.access_token;
+    state.tokenExpiry = Date.now() + (data.expires_in * 1000);
+    state.tokenRegion = cfg.region;
+    return state.token;
+  }
+
+  async function api(path, method, body){
+    method = method || "GET";
+    const domain = regionByKey(formCfg().region).domain;
+    const token = await getToken();
+    const resp = await fetch("https://api." + domain + path, {
+      method:method,
+      headers:{ "Authorization":"Bearer " + token, "Content-Type":"application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    const text = await resp.text();
+    let data = null;
+    if(text){ try{ data = JSON.parse(text); }catch(_){ data = text; } }
+    if(!resp.ok){
+      const err = new Error(method + " " + path + " -> " + resp.status);
+      err.status = resp.status; err.body = data;
+      throw err;
+    }
+    return data;
+  }
+
+  // ---------- job asincrono ----------
+  function setStatus(text, kind){
+    const s = $("jobStatus");
+    s.textContent = text;
+    s.className = kind || "";
+  }
+
+  function getInterval(){
+    const sel = $("periodSel").value;
+    let from, to;
+    if(sel === "custom"){
+      from = new Date($("periodFrom").value);
+      to = new Date($("periodTo").value);
+      if(isNaN(from) || isNaN(to)){ throw new Error("Compila le date Da / A del periodo personalizzato."); }
+      if(from >= to){ throw new Error("La data 'Da' deve precedere la data 'A'."); }
+    } else {
+      const days = sel.split("-").map(Number); // [giorni fa di fine, giorni fa di inizio]
+      const now = Date.now();
+      to = new Date(now - days[0] * 86400000);
+      from = new Date(now - days[1] * 86400000);
+    }
+    return from.toISOString() + "/" + to.toISOString();
+  }
+
+  function checkCancel(){
+    if(state.cancel){ const e = new Error("Ricerca annullata"); e.cancelled = true; throw e; }
+  }
+
+  async function runSearch(){
+    if(state.running) return;
+    const convId = $("convId").value.trim();
+    if(!UUID_RE.test(convId)){
+      setStatus("Il Conversation ID non è valido (formato atteso: UUID).", "err");
+      return;
+    }
+    let interval;
+    try{ interval = getInterval(); }
+    catch(e){ setStatus(e.message, "err"); return; }
+
+    state.running = true; state.cancel = false;
+    $("btnSearch").disabled = true;
+    $("btnCancel").classList.remove("hidden");
+    $("resultCard").classList.add("hidden");
+    state.conversation = null;
+
+    try{
+      setStatus("Creazione del job asincrono...", "busy");
+      log("Creo job Conversation Details per " + convId + " (intervallo " + interval + ")");
+      const job = await api("/api/v2/analytics/conversations/details/jobs", "POST", {
+        interval: interval,
+        order: "asc",
+        conversationFilters: [{
+          type: "and",
+          predicates: [{ type:"dimension", dimension:"conversationId", operator:"matches", value:convId }]
+        }]
+      });
+      const jobId = job && job.jobId;
+      if(!jobId){ throw new Error("Risposta senza jobId: " + JSON.stringify(job)); }
+      log("Job creato: " + jobId, "success");
+
+      const started = Date.now();
+      let tries = 0, st = "";
+      while(true){
+        checkCancel();
+        const j = await api("/api/v2/analytics/conversations/details/jobs/" + encodeURIComponent(jobId));
+        st = (j && j.state) || "";
+        const secs = Math.round((Date.now() - started) / 1000);
+        setStatus("Job " + jobId + " - stato: " + st + " (" + secs + "s)", "busy");
+        if(st === "FULFILLED") break;
+        if(st === "FAILED" || st === "CANCELLED" || st === "EXPIRED"){
+          throw new Error("Il job è terminato con stato " + st + (j.errorMessage ? ": " + j.errorMessage : ""));
+        }
+        if(Date.now() - started > POLL_TIMEOUT_MS){
+          throw new Error("Timeout: il job non è stato completato entro " + (POLL_TIMEOUT_MS / 1000) + " secondi (ultimo stato " + st + ").");
+        }
+        tries++;
+        await sleep(tries < 10 ? 2000 : 4000);
+      }
+      log("Job completato, leggo i risultati...", "success");
+
+      setStatus("Lettura dei risultati...", "busy");
+      const found = [];
+      let cursor = null, pages = 0;
+      do{
+        checkCancel();
+        const q = "?pageSize=100" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+        const r = await api("/api/v2/analytics/conversations/details/jobs/" + encodeURIComponent(jobId) + "/results" + q);
+        (r.conversations || []).forEach(c=>found.push(c));
+        cursor = r.cursor || null;
+        pages++;
+      }while(cursor && pages < 50);
+
+      const conv = found.find(c=>String(c.conversationId).toLowerCase() === convId.toLowerCase());
+      if(!conv){
+        setStatus("Nessuna conversazione trovata con questo ID nel periodo selezionato.", "err");
+        log("Nessun risultato per " + convId + ". Verifica l'ID, allarga il periodo, e ricorda che le conversazioni appena concluse possono impiegare alcuni minuti a comparire in analytics (quelle ancora in corso non sono incluse).", "warn");
+        return;
+      }
+      state.conversation = conv;
+      setStatus("Conversazione trovata.", "ok");
+      log("Conversazione trovata: " + (conv.participants || []).length + " partecipanti.", "success");
+      renderResult();
+    }catch(e){
+      if(e.cancelled){ setStatus("Ricerca annullata.", ""); log("Ricerca annullata dall'utente.", "warn"); }
+      else {
+        setStatus("Errore: " + describeError(e), "err");
+        log("Errore: " + describeError(e), "error");
+      }
+    }finally{
+      state.running = false;
+      $("btnSearch").disabled = false;
+      $("btnCancel").classList.add("hidden");
+    }
+  }
+
+  // ---------- rendering ----------
+  function participantRange(p){
+    let min = null, max = null;
+    (p.sessions || []).forEach(s=>(s.segments || []).forEach(seg=>{
+      if(seg.segmentStart && (!min || seg.segmentStart < min)) min = seg.segmentStart;
+      if(seg.segmentEnd && (!max || seg.segmentEnd > max)) max = seg.segmentEnd;
+    }));
+    return { start:min, end:max };
+  }
+
+  function attrEntries(p){
+    const a = p.attributes || {};
+    return Object.keys(a).sort((x, y)=>x.localeCompare(y)).map(k=>[k, a[k]]);
+  }
+
+  function purposeLabel(p){ return PURPOSES[p] || p || "sconosciuto"; }
+  function purposeClass(p){
+    return ["customer","agent","user","acd","ivr","workflow"].indexOf(p) >= 0 ? p : "other";
+  }
+
+  function highlight(text, term){
+    const frag = document.createDocumentFragment();
+    if(!term){ frag.appendChild(document.createTextNode(text)); return frag; }
+    const lower = text.toLowerCase();
+    let i = 0, idx;
+    while((idx = lower.indexOf(term, i)) !== -1){
+      if(idx > i) frag.appendChild(document.createTextNode(text.slice(i, idx)));
+      frag.appendChild(el("mark", { text:text.slice(idx, idx + term.length) }));
+      i = idx + term.length;
+    }
+    if(i < text.length) frag.appendChild(document.createTextNode(text.slice(i)));
+    return frag;
+  }
+
+  function valueNode(v, term){
+    const s = (v == null) ? "" : String(v);
+    const t = s.trim();
+    if(t && (t[0] === "{" || t[0] === "[")){
+      try{
+        const pretty = JSON.stringify(JSON.parse(t), null, 2);
+        const pre = el("pre");
+        pre.appendChild(highlight(pretty, term));
+        return pre;
+      }catch(_){}
+    }
+    return highlight(s, term);
+  }
+
+  function matches(k, v, term){
+    if(!term) return true;
+    return String(k).toLowerCase().indexOf(term) >= 0 || String(v == null ? "" : v).toLowerCase().indexOf(term) >= 0;
+  }
+
+  function sessionLines(p){
+    const lines = [];
+    (p.sessions || []).forEach(s=>{
+      const parts = [];
+      if(s.mediaType) parts.push(s.mediaType);
+      if(s.direction) parts.push(s.direction);
+      let line = parts.join(" · ");
+      if(s.ani || s.dnis) line += (line ? " · " : "") + (s.ani || "?") + " → " + (s.dnis || "?");
+      if(s.flow && s.flow.flowName) line += (line ? " · " : "") + "flow: " + s.flow.flowName;
+      if(line) lines.push(line);
+    });
+    const queues = [];
+    (p.sessions || []).forEach(s=>(s.segments || []).forEach(seg=>{
+      if(seg.queueId && queues.indexOf(seg.queueId) < 0) queues.push(seg.queueId);
+    }));
+    if(queues.length) lines.push("Code (ID): " + queues.join(", "));
+    return lines;
+  }
+
+  function renderSummary(conv){
+    const parts = conv.participants || [];
+    const withData = parts.filter(p=>attrEntries(p).length > 0).length;
+    const dur = (conv.conversationStart && conv.conversationEnd)
+      ? fmtDuration(new Date(conv.conversationEnd) - new Date(conv.conversationStart)) : "-";
+    const items = [
+      ["Conversation ID", conv.conversationId],
+      ["Inizio", fmtDate(conv.conversationStart)],
+      ["Fine", fmtDate(conv.conversationEnd)],
+      ["Durata", dur],
+      ["Direzione", conv.originatingDirection || "-"],
+      ["Partecipanti", parts.length + " (" + withData + " con participant data)"]
+    ];
+    const box = $("summary");
+    box.textContent = "";
+    items.forEach(it=>{
+      box.appendChild(el("div", { class:"item" }, [
+        el("div", { class:"k", text:it[0] }),
+        el("div", { class:"v", text:String(it[1]) })
+      ]));
+    });
+  }
+
+  function renderParticipants(){
+    const conv = state.conversation;
+    const box = $("participants");
+    box.textContent = "";
+    if(!conv) return;
+    const term = $("filterInput").value.trim().toLowerCase();
+    const only = $("onlyWithData").checked;
+    const view = $("viewSel").value;
+    const parts = conv.participants || [];
+
+    const rows = []; // per la tabella unica
+    let shown = 0;
+
+    parts.forEach(p=>{
+      const all = attrEntries(p);
+      const entries = all.filter(e=>matches(e[0], e[1], term));
+      if(only && all.length === 0) return;
+      if(term && entries.length === 0) return;
+      shown++;
+
+      const label = (p.participantName || purposeLabel(p.purpose));
+      entries.forEach(e=>rows.push({ who:label, purpose:p.purpose, key:e[0], value:e[1] }));
+      if(view === "table") return;
+
+      const range = participantRange(p);
+      const head = el("div", { class:"phead" }, [
+        el("span", { class:"pill " + purposeClass(p.purpose), text:purposeLabel(p.purpose) }),
+        el("span", { class:"pname", text:p.participantName || "(senza nome)" }),
+        el("span", { class:"spacer" })
+      ]);
+      if(all.length){
+        const copy = el("button", { class:"secondary small", text:"Copia attributi" });
+        copy.addEventListener("click", ()=>copyText(JSON.stringify(p.attributes, null, 2), "Attributi di " + label + " copiati."));
+        head.appendChild(copy);
+      }
+
+      const meta = el("div", { class:"pmeta" });
+      meta.appendChild(el("div", { text:"Participant ID: " + (p.participantId || "-") }));
+      if(p.userId) meta.appendChild(el("div", { text:"User ID: " + p.userId }));
+      if(range.start) meta.appendChild(el("div", { text:"Attivo dal " + fmtDate(range.start) + (range.end ? " al " + fmtDate(range.end) : "") }));
+      sessionLines(p).forEach(l=>meta.appendChild(el("div", { text:l })));
+
+      const card = el("div", { class:"pcard" }, [head, meta]);
+
+      if(entries.length){
+        const tbody = el("tbody");
+        entries.forEach(e=>{
+          const kt = el("td", { class:"key" }); kt.appendChild(highlight(e[0], term));
+          const vt = el("td", { class:"val" }); vt.appendChild(valueNode(e[1], term));
+          tbody.appendChild(el("tr", null, [kt, vt]));
+        });
+        card.appendChild(el("table", null, [
+          el("thead", null, [el("tr", null, [el("th", { text:"Attributo" }), el("th", { text:"Valore" })])]),
+          tbody
+        ]));
+      } else {
+        card.appendChild(el("div", { class:"empty", text:"Nessun participant data per questo partecipante." }));
+      }
+      box.appendChild(card);
+    });
+
+    if(view === "table"){
+      if(rows.length){
+        const tbody = el("tbody");
+        rows.forEach(r=>{
+          const wt = el("td", null, [
+            el("span", { class:"pill " + purposeClass(r.purpose), text:purposeLabel(r.purpose) }),
+            " " + r.who
+          ]);
+          const kt = el("td", { class:"key" }); kt.appendChild(highlight(r.key, term));
+          const vt = el("td", { class:"val" }); vt.appendChild(valueNode(r.value, term));
+          tbody.appendChild(el("tr", null, [wt, kt, vt]));
+        });
+        box.appendChild(el("table", null, [
+          el("thead", null, [el("tr", null, [el("th", { text:"Partecipante" }), el("th", { text:"Attributo" }), el("th", { text:"Valore" })])]),
+          tbody
+        ]));
+      } else {
+        box.appendChild(el("div", { class:"empty", text: term ? "Nessun attributo corrisponde al filtro." : "Nessun participant data in questa conversazione." }));
+      }
+    } else if(!shown){
+      box.appendChild(el("div", { class:"empty", text: term ? "Nessun partecipante corrisponde al filtro." : "Nessun partecipante da mostrare." }));
+    }
+  }
+
+  function renderResult(){
+    renderSummary(state.conversation);
+    renderParticipants();
+    $("rawJson").textContent = JSON.stringify(state.conversation, null, 2);
+    $("resultCard").classList.remove("hidden");
+    $("resultCard").scrollIntoView({ behavior:"smooth", block:"start" });
+  }
+
+  async function copyText(text, okMsg){
+    try{
+      await navigator.clipboard.writeText(text);
+      log(okMsg, "success");
+    }catch(_){
+      log("Copia negli appunti non riuscita (permessi del browser).", "error");
+    }
+  }
+
+  function downloadJson(){
+    if(!state.conversation) return;
+    const blob = new Blob([JSON.stringify(state.conversation, null, 2)], { type:"application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "conversation-" + state.conversation.conversationId + ".json";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    log("JSON della conversazione scaricato.", "success");
+  }
+
+  // ---------- init ----------
+  function pad(n){ return String(n).padStart(2, "0"); }
+  function toLocalInput(d){
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function init(){
+    populateRegions();
+    fillForm();
+
+    const now = new Date();
+    $("periodTo").value = toLocalInput(now);
+    $("periodFrom").value = toLocalInput(new Date(now.getTime() - 7 * 86400000));
+
+    $("btnSaveConfig").addEventListener("click", saveConfig);
+    $("btnClearConfig").addEventListener("click", clearConfig);
+    $("btnTestAuth").addEventListener("click", async ()=>{
+      try{
+        await getToken(true);
+        setAuth(true, "Autenticato correttamente");
+        log("Autenticazione riuscita.", "success");
+      }catch(e){
+        setAuth(false, "Autenticazione fallita");
+        log("Autenticazione fallita: " + describeError(e), "error");
+      }
+    });
+
+    $("periodSel").addEventListener("change", ()=>{
+      $("customPeriod").classList.toggle("hidden", $("periodSel").value !== "custom");
+    });
+    $("btnSearch").addEventListener("click", runSearch);
+    $("convId").addEventListener("keydown", e=>{ if(e.key === "Enter") runSearch(); });
+    $("btnCancel").addEventListener("click", ()=>{ state.cancel = true; });
+
+    $("filterInput").addEventListener("input", renderParticipants);
+    $("viewSel").addEventListener("change", renderParticipants);
+    $("onlyWithData").addEventListener("change", renderParticipants);
+    $("btnCopyJson").addEventListener("click", ()=>{
+      if(state.conversation) copyText(JSON.stringify(state.conversation, null, 2), "JSON della conversazione copiato.");
+    });
+    $("btnDownloadJson").addEventListener("click", downloadJson);
+    $("btnClearLog").addEventListener("click", ()=>{ $("log").textContent = ""; });
+
+    log("Pagina pronta. Inserisci le credenziali, poi il Conversation ID da cercare.", "info");
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
+</script>
+</body>
+</html>

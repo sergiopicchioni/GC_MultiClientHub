@@ -1,0 +1,16 @@
+# Genesys Cloud Multi-Client Hub
+
+Applicazione web multi-cliente e multi-tool per operare su più org Genesys Cloud partendo da un unico login interno (OAuth 2.0 PKCE) e da una Architect Data Table centralizzata.
+
+## Architettura
+
+1. **Org Interna (OAuth 2.0 PKCE via `./shared/gc-auth.js`):** l'operatore si autentica con il proprio account Genesys Cloud interno.
+2. **Architect Data Table:** contiene l'elenco dei clienti (`key`, `clientName`, `env`, `region`, `clientId`, `clientSecretEnc`, `active`) con il `clientSecret` cifrato lato client in **AES-256-GCM + PBKDF2**.
+3. **Org Cliente (`client_credentials`):** selezionato il cliente, l'app decifra il secret in memoria tramite la Master Passphrase e ottiene il token sull'org del cliente, esponendo `window.MultiClientApp.clientApiFetch()` a tutti i tab/tool.
+
+> **Nota CORS:** il login PKCE sull'org interna funziona nativamente nel browser. La chiamata `client_credentials` verso `login.<region>/oauth/token` dell'org cliente richiede l'estensione **CORS Unblock** attiva nel browser.
+
+## Tool inclusi
+
+- **Participant Data** (`./tools/participant-data.js`): ricerca conversazioni in modalità Auto (Real-time API con fallback Analytics Details Job), filtro live, vista per partecipante / tabella unica, export JSON e link diretto a Genesys Cloud.
+- **Admin Data Table**: setup one-step della Data Table (`POST /api/v2/flows/datatables`) e CRUD completo dei clienti con cifratura automatica del secret.
