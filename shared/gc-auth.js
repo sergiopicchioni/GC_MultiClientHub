@@ -152,7 +152,7 @@
       return reqList.every(s => grantedSet.has(s));
     }
 
-    function getToken() {
+    function getTokenInfo() {
       const cfg = getConfig();
       const key = tokenStorageKey(cfg.region, cfg.clientId);
       const raw = safeGet('sessionStorage', key) || safeGet('localStorage', key);
@@ -161,13 +161,18 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.token && (!parsed.expiresAt || parsed.expiresAt > Date.now() + 60000)) {
           if (hasRequiredScopes(parsed.scope, cfg.scope)) {
-            return parsed.token;
+            return parsed;
           }
           return null;
         }
       } catch {}
       clearToken();
       return null;
+    }
+
+    function getToken() {
+      const info = getTokenInfo();
+      return info ? info.token : null;
     }
 
     function storeToken(token, expiresInSeconds, grantedScope) {
@@ -268,8 +273,15 @@
       }
 
       setConfig({ clientId: pkce.clientId, region: pkce.region });
-      storeToken(data.access_token, data.expires_in, pkce.scope || '*');
-      return data.access_token;
+      const grantedScope = pkce.scope || '*';
+      storeToken(data.access_token, data.expires_in, grantedScope);
+      return {
+        token: data.access_token,
+        expiresIn: data.expires_in,
+        scope: grantedScope,
+        clientId: pkce.clientId,
+        region: pkce.region
+      };
     }
 
     function notifyOpener(payload) {
@@ -296,6 +308,16 @@
       // Caso 1: siamo nella popup appena aperta e dobbiamo fare redirect verso Genesys
       if (isPopupEntry && !code && !error) {
         try {
+          const popupClientId = (sp.get('gc_client_id') || '').trim();
+          const popupRegion = (sp.get('gc_region') || '').trim();
+          const popupScope = (sp.get('gc_scope') || '').trim();
+          if (popupClientId || popupRegion || popupScope) {
+            setConfig({
+              ...(popupClientId ? { clientId: popupClientId } : {}),
+              ...(popupRegion ? { region: popupRegion } : {}),
+              ...(popupScope ? { scope: popupScope } : {})
+            });
+          }
           const url = await buildAuthorizeUrl();
           global.location.replace(url);
         } catch (err) {
@@ -320,14 +342,22 @@
         }
 
         try {
-          const token = await exchangeCode(code, returnedState);
+          const result = await exchangeCode(code, returnedState);
           if (isPopup) {
-            notifyOpener({ type: 'gc_oauth_result', appKey, token });
+            notifyOpener({
+              type: 'gc_oauth_result',
+              appKey,
+              token: result.token,
+              expiresIn: result.expiresIn,
+              scope: result.scope,
+              clientId: result.clientId,
+              region: result.region
+            });
             setTimeout(() => global.close(), 200);
-            return { handled: true, isPopup: true, token };
+            return { handled: true, isPopup: true, token: result.token };
           }
           cleanUrlParams();
-          return { handled: true, isPopup: false, token };
+          return { handled: true, isPopup: false, token: result.token };
         } catch (err) {
           if (isPopup) {
             notifyOpener({ type: 'gc_oauth_result', appKey, error: err.message });
@@ -345,7 +375,7 @@
     function cleanUrlParams() {
       try {
         const url = new URL(global.location.href);
-        ['code', 'state', 'error', 'error_description', 'gc_oauth_popup'].forEach(p => url.searchParams.delete(p));
+        ['code', 'state', 'error', 'error_description', 'gc_oauth_popup', 'gc_client_id', 'gc_region', 'gc_scope'].forEach(p => url.searchParams.delete(p));
         global.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
       } catch {}
     }
@@ -364,6 +394,9 @@
       return new Promise((resolve, reject) => {
         const popupUrl = new URL(cfg.redirectUri);
         popupUrl.searchParams.set('gc_oauth_popup', '1');
+        if (cfg.clientId) popupUrl.searchParams.set('gc_client_id', cfg.clientId);
+        if (cfg.region) popupUrl.searchParams.set('gc_region', cfg.region);
+        if (cfg.scope) popupUrl.searchParams.set('gc_scope', cfg.scope);
 
         const w = 520;
         const h = 660;
@@ -396,7 +429,6 @@
           if (settled) return;
           settled = true;
           cleanup();
-          if (token) storeToken(token);
           resolve(token);
         }
 
@@ -408,10 +440,20 @@
         }
 
         function onPayload(payload) {
+          if (settled) return;
           if (!payload || payload.type !== 'gc_oauth_result' || payload.appKey !== appKey) return;
           if (payload.error) {
             finishError(payload.error);
           } else if (payload.token) {
+            if (payload.clientId || payload.region || payload.scope) {
+              setConfig({
+                ...(payload.clientId ? { clientId: payload.clientId } : {}),
+                ...(payload.region ? { region: payload.region } : {}),
+                ...(payload.scope ? { scope: payload.scope } : {})
+              });
+            }
+            // Salva il token anche nel contesto dell'opener/iframe (evita bug da Storage Partitioning)
+            storeToken(payload.token, payload.expiresIn, payload.scope);
             finishSuccess(payload.token);
           }
         }
@@ -490,6 +532,7 @@
       getConfig,
       setConfig,
       getToken,
+      getTokenInfo,
       storeToken,
       clearToken,
       isInsideIframe,
