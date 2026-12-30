@@ -8,6 +8,7 @@
   <link type="text/css" rel="stylesheet" href="./shared/gc-theme.css" />
   <link type="text/css" rel="stylesheet" href="./style.css" />
   <script src="./shared/gc-auth.js"></script>
+  <script src="./vendor/echarts.min.js?v=5.6.0"></script>
 </head>
 <body>
   <!-- Topbar (coerente con Genesys Cloud Demo Suite) -->
@@ -688,19 +689,22 @@
             </div>
           </div>
 
-          <!-- Grafico Trend Temporale -->
+          <!-- Grafico Trend Temporale (ECharts) -->
           <div id="opsTimelineBox" class="ops-timeline-box hidden">
             <div class="ops-timeline-head">
               <div>
                 <span id="opsTrendTitle">Andamento nel tempo</span>
                 <span id="opsTrendCodePill" class="type-chip hidden" style="margin-left: 8px;"></span>
               </div>
-              <span id="opsTimelineMeta" class="helper-text"></span>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span id="opsTimelineMeta" class="helper-text"></span>
+                <select id="opsChartTypeSel" class="form-select" style="width:auto; padding:4px 8px; font-size:12px;">
+                  <option value="line" selected>Linee + Area</option>
+                  <option value="bar">Barre</option>
+                </select>
+              </div>
             </div>
-            <div class="ops-trend-wrap">
-              <svg id="opsTrendSvg" class="ops-trend-svg" viewBox="0 0 800 170" preserveAspectRatio="none" aria-label="Grafico andamento errori"></svg>
-              <div id="opsTrendTooltip" class="ops-trend-tooltip hidden"></div>
-            </div>
+            <div id="opsTrendChart" class="ops-echarts-box"></div>
           </div>
 
           <!-- Barra Switch Show Grouped Events (stile Genesys Cloud UI) -->

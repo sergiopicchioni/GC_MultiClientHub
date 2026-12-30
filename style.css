@@ -1277,3 +1277,8 @@ html[data-theme="dark"] .ops-trend-tooltip {
   background: #1e293b;
   border: 1px solid #334155;
 }
+
+.ops-echarts-box {
+  width: 100%;
+  height: 260px;
+}

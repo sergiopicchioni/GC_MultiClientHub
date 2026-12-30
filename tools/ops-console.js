@@ -18,7 +18,10 @@
     filtered: [],
     activeClientKey: '',
     activePreset: 'ALL',
-    lastInterval: ''
+    lastInterval: '',
+    chartInstance: null,
+    chartTheme: '',
+    lastTrendData: null // { buckets, granularity, codeLabel, sourceLabel }
   };
 
   const $ = (id) => document.getElementById(id);
@@ -294,17 +297,24 @@
       .map(([k, count]) => ({ iso: k, label: formatBucketLabel(k, granularity), count }));
   }
 
+  function isDarkTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark';
+  }
+
   function renderTrendChart(buckets, granularity, codeLabel, sourceLabel) {
     const box = $('opsTimelineBox');
-    const svg = $('opsTrendSvg');
-    const tooltip = $('opsTrendTooltip');
-    tooltip.classList.add('hidden');
-    svg.textContent = '';
+    const container = $('opsTrendChart');
 
-    if (!buckets || !buckets.length) {
+    if (!buckets || !buckets.length || !window.echarts) {
+      if (opsState.chartInstance) {
+        opsState.chartInstance.dispose();
+        opsState.chartInstance = null;
+      }
       box.classList.add('hidden');
       return;
     }
+
+    opsState.lastTrendData = { buckets, granularity, codeLabel, sourceLabel };
 
     const total = buckets.reduce((acc, b) => acc + b.count, 0);
     const pill = $('opsTrendCodePill');
@@ -317,101 +327,72 @@
     const granLabel = granularity === 'P1D' ? 'Giornaliera' : (granularity === 'PT6H' ? '6 ore' : 'Oraria');
     $('opsTimelineMeta').textContent = `${granLabel} (${granularity}) · ${total} eventi · ${sourceLabel}`;
 
-    const W = 800;
-    const H = 170;
-    const padL = 36;
-    const padR = 14;
-    const padT = 14;
-    const padB = 26;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const maxVal = Math.max(...buckets.map((b) => b.count), 1);
+    box.classList.remove('hidden');
 
-    const NS = 'http://www.w3.org/2000/svg';
-    const mk = (tag, attrs) => {
-      const el = document.createElementNS(NS, tag);
-      Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, String(v)));
-      return el;
-    };
-
-    // Griglia orizzontale (0, mid, max)
-    [0, 0.5, 1].forEach((ratio) => {
-      const y = padT + plotH * (1 - ratio);
-      const val = Math.round(maxVal * ratio);
-      svg.appendChild(mk('line', {
-        x1: padL, y1: y, x2: W - padR, y2: y,
-        stroke: 'rgba(148, 163, 184, 0.25)',
-        'stroke-dasharray': ratio === 0 ? '' : '3 3'
-      }));
-      const txt = mk('text', {
-        x: padL - 6, y: y + 4,
-        'text-anchor': 'end',
-        fill: '#94a3b8',
-        'font-size': '10'
-      });
-      txt.textContent = String(val);
-      svg.appendChild(txt);
-    });
-
-    const pts = buckets.map((b, i) => {
-      const x = buckets.length === 1 ? padL + plotW / 2 : padL + (i / (buckets.length - 1)) * plotW;
-      const y = padT + plotH * (1 - b.count / maxVal);
-      return { x, y, b };
-    });
-
-    if (pts.length > 1) {
-      const areaD = `M ${pts[0].x} ${padT + plotH} ` +
-        pts.map((p) => `L ${p.x} ${p.y}`).join(' ') +
-        ` L ${pts[pts.length - 1].x} ${padT + plotH} Z`;
-      svg.appendChild(mk('path', {
-        d: areaD,
-        fill: 'rgba(37, 99, 235, 0.14)'
-      }));
-
-      const lineD = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-      svg.appendChild(mk('path', {
-        d: lineD,
-        fill: 'none',
-        stroke: '#2563eb',
-        'stroke-width': '2.2',
-        'stroke-linejoin': 'round',
-        'stroke-linecap': 'round'
-      }));
+    const dark = isDarkTheme();
+    const themeName = dark ? 'dark' : 'light';
+    if (!opsState.chartInstance || opsState.chartTheme !== themeName) {
+      if (opsState.chartInstance) opsState.chartInstance.dispose();
+      opsState.chartInstance = window.echarts.init(container, dark ? 'dark' : null, { renderer: 'canvas' });
+      opsState.chartTheme = themeName;
     }
 
-    // Label asse X (max 6 tick)
-    const step = Math.max(1, Math.ceil(pts.length / 6));
-    pts.forEach((p, idx) => {
-      if (idx % step === 0 || idx === pts.length - 1) {
-        const lbl = mk('text', {
-          x: p.x, y: H - 6,
-          'text-anchor': idx === 0 ? 'start' : (idx === pts.length - 1 ? 'end' : 'middle'),
-          fill: '#94a3b8',
-          'font-size': '10'
-        });
-        lbl.textContent = p.b.label;
-        svg.appendChild(lbl);
-      }
+    const chartType = $('opsChartTypeSel') ? $('opsChartTypeSel').value : 'line';
+    const seriesName = codeLabel && codeLabel !== 'ALL' ? codeLabel : 'Eventi Operativi';
 
-      const dot = mk('circle', {
-        cx: p.x, cy: p.y,
-        r: pts.length > 35 ? 3 : 4.2,
-        fill: p.b.count > 0 ? '#2563eb' : '#94a3b8',
-        stroke: '#ffffff',
-        'stroke-width': '1.4',
-        style: 'cursor:pointer;'
-      });
-      dot.addEventListener('mouseenter', () => {
-        tooltip.textContent = `${p.b.label}: ${p.b.count} event${p.b.count === 1 ? 'o' : 'i'}`;
-        tooltip.style.left = `${(p.x / W) * 100}%`;
-        tooltip.style.top = `${(p.y / H) * 100}%`;
-        tooltip.classList.remove('hidden');
-      });
-      dot.addEventListener('mouseleave', () => tooltip.classList.add('hidden'));
-      svg.appendChild(dot);
-    });
+    const option = {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: chartType === 'bar' ? 'shadow' : 'line' }
+      },
+      toolbox: {
+        right: 8,
+        top: 0,
+        feature: {
+          saveAsImage: { title: 'Salva PNG' }
+        }
+      },
+      grid: {
+        left: 44,
+        right: 20,
+        top: 32,
+        bottom: 34,
+        containLabel: false
+      },
+      xAxis: {
+        type: 'category',
+        data: buckets.map((b) => b.label),
+        boundaryGap: chartType === 'bar',
+        axisLabel: { fontSize: 11 }
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { fontSize: 11 }
+      },
+      series: [{
+        name: seriesName,
+        type: chartType,
+        data: buckets.map((b) => b.count),
+        smooth: chartType === 'line' ? 0.25 : false,
+        symbolSize: 6,
+        itemStyle: {
+          color: '#2563eb',
+          borderRadius: chartType === 'bar' ? [4, 4, 0, 0] : 0
+        },
+        lineStyle: { width: 2.5, color: '#2563eb' },
+        areaStyle: chartType === 'line' ? {
+          color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: 'rgba(37, 99, 235, 0.32)' },
+            { offset: 1, color: 'rgba(37, 99, 235, 0.02)' }
+          ])
+        } : undefined
+      }]
+    };
 
-    box.classList.remove('hidden');
+    opsState.chartInstance.setOption(option, true);
+    opsState.chartInstance.resize();
   }
 
   function extractEventMeta(ev, defsMap) {
@@ -988,6 +969,21 @@
     $('opsCategorySel').addEventListener('change', applyFiltersAndRender);
     $('opsFilterInput').addEventListener('input', applyFiltersAndRender);
     $('opsGroupedToggle').addEventListener('change', applyFiltersAndRender);
+    $('opsChartTypeSel').addEventListener('change', () => {
+      if (opsState.lastTrendData) {
+        const d = opsState.lastTrendData;
+        renderTrendChart(d.buckets, d.granularity, d.codeLabel, d.sourceLabel);
+      }
+    });
+    window.addEventListener('mc:theme-changed', () => {
+      if (opsState.lastTrendData && !$('opsTimelineBox').classList.contains('hidden')) {
+        const d = opsState.lastTrendData;
+        renderTrendChart(d.buckets, d.granularity, d.codeLabel, d.sourceLabel);
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (opsState.chartInstance) opsState.chartInstance.resize();
+    });
     $('opsExportCsvBtn').addEventListener('click', exportCsv);
     $('opsExportJsonBtn').addEventListener('click', exportJson);
   }

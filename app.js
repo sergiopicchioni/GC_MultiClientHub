@@ -1048,6 +1048,7 @@
       const next = current === 'dark' ? 'light' : 'dark';
       applyTheme(next);
       try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch {}
+      window.dispatchEvent(new CustomEvent('mc:theme-changed', { detail: { theme: next } }));
     });
     $('toggleSettingsBtn').addEventListener('click', () => toggleSettings());
     $('closeSettingsBtn').addEventListener('click', () => toggleSettings(false));
