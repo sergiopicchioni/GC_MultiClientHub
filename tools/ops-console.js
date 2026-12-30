@@ -396,7 +396,7 @@
   }
 
   function extractEventMeta(ev, defsMap) {
-    const defId = ev.eventDefinitionId || ev.definitionId || ev.code || '';
+    const defId = (ev.eventDefinition && ev.eventDefinition.id) || ev.eventDefinitionId || ev.definitionId || ev.code || '';
     const def = defsMap.get(defId) || {};
     const category = def.category || (defId.includes('-') ? defId.split('-')[0] : 'Other');
     const title = def.name || def.title || defId || 'Evento';
@@ -818,7 +818,7 @@
       const events = await queryOperationalEvents(client, interval, 2);
       const counts = {};
       events.forEach((ev) => {
-        const code = ev.eventDefinitionId || ev.definitionId || 'N/D';
+        const code = (ev.eventDefinition && ev.eventDefinition.id) || ev.eventDefinitionId || ev.definitionId || 'N/D';
         counts[code] = (counts[code] || 0) + 1;
       });
       const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
