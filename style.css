@@ -1063,3 +1063,96 @@ html[data-theme="dark"] .step-badge {
   font-weight: 600;
   color: var(--neutral-600);
 }
+
+/* ==========================================================================
+   Operational Console: Presets & Timeline
+   ========================================================================== */
+.ops-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ops-preset-btn {
+  background: var(--neutral-100);
+  color: var(--neutral-700);
+  border: 1px solid var(--neutral-300);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ops-preset-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.ops-preset-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.ops-timeline-box {
+  background: var(--neutral-50);
+  border: 1px solid var(--neutral-200);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+
+.ops-timeline-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--neutral-700);
+  margin-bottom: 10px;
+}
+
+.ops-timeline-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 56px;
+  padding-top: 4px;
+}
+
+.ops-bar-col {
+  flex: 1;
+  min-width: 4px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.ops-bar-fill {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--primary);
+  opacity: 0.85;
+  transition: opacity 0.15s ease;
+}
+
+.ops-bar-fill.zero {
+  background: var(--neutral-200);
+  opacity: 0.6;
+}
+
+.ops-bar-fill.high {
+  background: var(--danger);
+}
+
+.ops-bar-col:hover .ops-bar-fill {
+  opacity: 1;
+}

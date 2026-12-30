@@ -2,12 +2,22 @@
   'use strict';
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const CATALOG_BASE_URL = 'https://developer.genesys.cloud/platform/operational-event-catalog/';
+
+  const PRESET_PREFIXES = {
+    ALL: [],
+    ARCHITECT: ['ARCHITECT'],
+    DATA_ACTIONS: ['DATA_ACTIONS', 'DATAACTION', 'INTEGRATIONS', 'ACTION'],
+    LIMIT: ['LIMIT', 'LIMITS', 'RATE_LIMIT'],
+    TELEPHONY: ['TELEPHONY', 'EDGE', 'TRUNK', 'SIP']
+  };
 
   const opsState = {
     definitionsByClient: {}, // clientKey -> Map<id, def>
     events: [],
     filtered: [],
-    activeClientKey: ''
+    activeClientKey: '',
+    activePreset: 'ALL'
   };
 
   const $ = (id) => document.getElementById(id);
@@ -62,13 +72,18 @@
     return `${new Date(now - span).toISOString()}/${new Date(now).toISOString()}`;
   }
 
+  function genesysOpsUrl(client) {
+    if (!client || !client.region) return '#';
+    return `https://apps.${client.region}/directory/#/admin/operations/events`;
+  }
+
   async function ensureDefinitions(client) {
     if (opsState.definitionsByClient[client.key]) {
       return opsState.definitionsByClient[client.key];
     }
     const map = new Map();
     try {
-      const res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/definitions?pageSize=200');
+      const res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/definitions?pageSize=250');
       const list = res.entities || res.definitions || (Array.isArray(res) ? res : []);
       list.forEach((d) => {
         if (d.id) map.set(d.id, d);
@@ -77,23 +92,83 @@
       // Non bloccante se l'endpoint definitions non è accessibile
     }
     opsState.definitionsByClient[client.key] = map;
+    populateCodeSelect(map);
     return map;
   }
 
-  async function queryOperationalEvents(client, interval, maxPages = 5) {
+  function populateCodeSelect(defsMap) {
+    const sel = $('opsCodeSel');
+    if (!sel) return;
+    const prev = sel.value || 'ALL';
+    sel.innerHTML = '<option value="ALL">Tutti i codici (o preset attivo)</option>';
+    Array.from(defsMap.values())
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .forEach((d) => {
+        const opt = document.createElement('option');
+        opt.value = d.id;
+        opt.textContent = d.name ? `${d.id} — ${d.name}` : d.id;
+        sel.appendChild(opt);
+      });
+    if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  function matchesPreset(defId, category, preset) {
+    if (!preset || preset === 'ALL') return true;
+    const prefixes = PRESET_PREFIXES[preset] || [];
+    const upperId = String(defId || '').toUpperCase();
+    const upperCat = String(category || '').toUpperCase();
+    return prefixes.some((p) => upperId.startsWith(p) || upperId.includes(p) || upperCat.includes(p));
+  }
+
+  function resolveServerEventDefinitionIds(defsMap) {
+    const selectedCode = $('opsCodeSel').value;
+    if (selectedCode && selectedCode !== 'ALL') {
+      return [selectedCode];
+    }
+    if (opsState.activePreset !== 'ALL' && defsMap.size > 0) {
+      const matched = [];
+      defsMap.forEach((def, id) => {
+        if (matchesPreset(id, def.category, opsState.activePreset)) matched.push(id);
+      });
+      if (matched.length > 0 && matched.length <= 50) return matched;
+    }
+    return null;
+  }
+
+  async function queryOperationalEvents(client, interval, maxPages = 5, eventDefinitionIds = null) {
     const collected = [];
     let pageNumber = 1;
     let pageCount = 1;
 
     do {
-      const res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/query', {
-        method: 'POST',
-        body: JSON.stringify({
-          interval,
-          pageSize: 100,
-          pageNumber
-        })
-      });
+      const body = {
+        interval,
+        pageSize: 100,
+        pageNumber
+      };
+      if (eventDefinitionIds && eventDefinitionIds.length) {
+        body.eventDefinitionIds = eventDefinitionIds;
+      }
+
+      let res;
+      try {
+        res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/query', {
+          method: 'POST',
+          body: JSON.stringify(body)
+        });
+      } catch (err) {
+        // Se il tenant rifiuta eventDefinitionIds con 400, riprova senza filtro server
+        if (err.status === 400 && body.eventDefinitionIds) {
+          delete body.eventDefinitionIds;
+          res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/query', {
+            method: 'POST',
+            body: JSON.stringify(body)
+          });
+        } else {
+          throw err;
+        }
+      }
+
       const list = res.entities || res.results || [];
       collected.push(...list);
       pageCount = res.pageCount || 1;
@@ -103,12 +178,109 @@
     return collected;
   }
 
+  async function queryHourlyTimeline(client, interval, eventDefinitionIds) {
+    try {
+      const body = {
+        interval,
+        granularity: 'PT1H'
+      };
+      if (eventDefinitionIds && eventDefinitionIds.length) {
+        body.filter = {
+          type: 'or',
+          predicates: eventDefinitionIds.map((id) => ({
+            type: 'dimension',
+            dimension: 'eventDefinitionId',
+            operator: 'matches',
+            value: id
+          }))
+        };
+      }
+      const agg = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/aggregates/query', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      });
+      const buckets = [];
+      (agg.results || []).forEach((grp) => {
+        (grp.data || []).forEach((d) => {
+          let cnt = 0;
+          (d.metrics || []).forEach((m) => {
+            cnt += Number(m.stats && m.stats.count != null ? m.stats.count : 0);
+          });
+          if (d.interval) buckets.push({ interval: d.interval, count: cnt });
+        });
+      });
+      if (!buckets.length) return null;
+
+      // Unisci bucket con stesso interval
+      const merged = new Map();
+      buckets.forEach((b) => merged.set(b.interval, (merged.get(b.interval) || 0) + b.count));
+      return Array.from(merged.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([iv, count]) => ({ label: formatBucketLabel(iv.split('/')[0]), count }));
+    } catch {
+      return null;
+    }
+  }
+
+  function formatBucketLabel(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return iso;
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:00`;
+  }
+
+  function buildClientHourlyBuckets(eventsMeta) {
+    if (!eventsMeta.length) return [];
+    const byHour = new Map();
+    eventsMeta.forEach((m) => {
+      if (!m.timestamp) return;
+      const d = new Date(m.timestamp);
+      if (isNaN(d)) return;
+      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
+      byHour.set(key, (byHour.get(key) || 0) + 1);
+    });
+    return Array.from(byHour.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([k, count]) => ({ label: formatBucketLabel(k), count }));
+  }
+
+  function renderTimeline(buckets, sourceLabel) {
+    const box = $('opsTimelineBox');
+    const bars = $('opsTimelineBars');
+    bars.textContent = '';
+
+    if (!buckets || !buckets.length) {
+      box.classList.add('hidden');
+      return;
+    }
+
+    const max = Math.max(...buckets.map((b) => b.count), 1);
+    const slice = buckets.slice(-48); // max 48 barre leggibili
+    $('opsTimelineMeta').textContent = `${slice.length} fasce orarie (${sourceLabel})`;
+
+    slice.forEach((b) => {
+      const col = document.createElement('div');
+      col.className = 'ops-bar-col';
+      col.title = `${b.label} — ${b.count} event${b.count === 1 ? 'o' : 'i'}`;
+
+      const fill = document.createElement('div');
+      const pct = b.count === 0 ? 4 : Math.max(10, Math.round((b.count / max) * 100));
+      fill.className = 'ops-bar-fill' + (b.count === 0 ? ' zero' : (b.count >= max * 0.75 && max >= 5 ? ' high' : ''));
+      fill.style.height = `${pct}%`;
+
+      col.appendChild(fill);
+      bars.appendChild(col);
+    });
+
+    box.classList.remove('hidden');
+  }
+
   function extractEventMeta(ev, defsMap) {
     const defId = ev.eventDefinitionId || ev.definitionId || ev.code || '';
     const def = defsMap.get(defId) || {};
     const category = def.category || (defId.includes('-') ? defId.split('-')[0] : 'Other');
     const title = def.name || def.title || defId || 'Evento';
     const description = def.description || '';
+    const severity = def.severity || ev.severity || '';
     const convId = ev.conversationId || ev.conversation?.id || (ev.entityType === 'Conversation' ? ev.entityId : '') || '';
     const entityId = ev.entityId || ev.entity?.id || '';
     const entityName = ev.entityName || ev.entity?.name || '';
@@ -120,6 +292,7 @@
       category,
       title,
       description,
+      severity,
       convId: UUID_RE.test(convId) ? convId : '',
       entityId: UUID_RE.test(entityId) ? entityId : '',
       entityName,
@@ -147,9 +320,12 @@
 
   function applyFiltersAndRender() {
     const cat = $('opsCategorySel').value;
+    const codeFilter = $('opsCodeSel').value;
     const term = $('opsFilterInput').value.trim().toLowerCase();
 
     const filtered = opsState.events.filter((m) => {
+      if (!matchesPreset(m.defId, m.category, opsState.activePreset)) return false;
+      if (codeFilter !== 'ALL' && m.defId !== codeFilter) return false;
       if (cat !== 'ALL' && m.category !== cat) return false;
       if (term) {
         const hay = [
@@ -163,7 +339,15 @@
 
     opsState.filtered = filtered;
     renderKpis(filtered);
-    renderTable(filtered);
+
+    const view = $('opsViewSel').value;
+    if (view === 'grouped') {
+      $('opsTableWrap').classList.add('hidden');
+      renderGroupedTable(filtered);
+    } else {
+      $('opsGroupedWrap').classList.add('hidden');
+      renderTable(filtered);
+    }
   }
 
   function renderKpis(list) {
@@ -192,16 +376,22 @@
   }
 
   function openEventDetail(meta) {
+    const client = window.MultiClientApp.getActiveClient();
+    const gcUrl = genesysOpsUrl(client);
     $('detailModalTitle').textContent = `Operational Event · ${meta.defId || meta.title}`;
     $('detailModalBody').innerHTML = `
       <div class="detail-kv-grid">
         <div class="detail-kv"><span>Codice</span><div class="mono">${escapeHtml(meta.defId || '—')}</div></div>
-        <div class="detail-kv"><span>Categoria</span><div>${escapeHtml(meta.category || '—')}</div></div>
+        <div class="detail-kv"><span>Categoria / Severità</span><div>${escapeHtml(meta.category || '—')}${meta.severity ? ` · ${escapeHtml(meta.severity)}` : ''}</div></div>
         <div class="detail-kv"><span>Data / Ora</span><div>${escapeHtml(fmtDate(meta.timestamp))}</div></div>
         <div class="detail-kv"><span>Entità</span><div>${escapeHtml(meta.entityName || meta.entityId || '—')}</div></div>
         <div class="detail-kv"><span>Conversation ID</span><div class="mono">${escapeHtml(meta.convId || '—')}</div></div>
       </div>
-      ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span>${escapeHtml(meta.description)}</span></div>` : ''}
+      ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+        <a class="gc-btn gc-btn-secondary btn-sm" href="${CATALOG_BASE_URL}" target="_blank" rel="noopener noreferrer">Scheda Event Catalog ↗</a>
+        ${client ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(gcUrl)}" target="_blank" rel="noopener noreferrer">Apri Operational Console su Genesys ↗</a>` : ''}
+      </div>
       <div style="margin-bottom: 8px; font-weight: 700; font-size: 13px;">Payload JSON</div>
       <pre class="json-pre">${escapeHtml(JSON.stringify(meta.raw, null, 2))}</pre>
     `;
@@ -232,7 +422,7 @@
           <td><div class="date-main">${escapeHtml(fmtDate(m.timestamp))}</div></td>
           <td>
             <div><strong class="mono">${escapeHtml(m.defId || '—')}</strong></div>
-            <div class="date-sub">${escapeHtml(m.category)}</div>
+            <div class="date-sub">${escapeHtml(m.category)}${m.severity ? ` · ${escapeHtml(m.severity)}` : ''}</div>
           </td>
           <td>
             <div>${escapeHtml(m.entityName || '—')}</div>
@@ -277,6 +467,90 @@
       });
   }
 
+  function renderGroupedTable(list) {
+    const tbody = $('opsGroupedTbody');
+    tbody.textContent = '';
+
+    if (!list.length) {
+      $('opsGroupedWrap').classList.add('hidden');
+      $('opsEmptyState').classList.remove('hidden');
+      return;
+    }
+
+    $('opsGroupedWrap').classList.remove('hidden');
+    $('opsEmptyState').classList.add('hidden');
+
+    const groups = new Map();
+    list.forEach((m) => {
+      const k = m.defId || 'N/D';
+      if (!groups.has(k)) {
+        groups.set(k, {
+          defId: k,
+          category: m.category,
+          title: m.title,
+          description: m.description,
+          count: 0,
+          entities: new Set(),
+          lastTs: m.timestamp
+        });
+      }
+      const g = groups.get(k);
+      g.count++;
+      if (m.entityName || m.entityId) g.entities.add(m.entityName || m.entityId);
+      if (m.timestamp && (!g.lastTs || new Date(m.timestamp) > new Date(g.lastTs))) {
+        g.lastTs = m.timestamp;
+      }
+    });
+
+    Array.from(groups.values())
+      .sort((a, b) => b.count - a.count)
+      .forEach((g) => {
+        const tr = document.createElement('tr');
+        const entPreview = Array.from(g.entities).slice(0, 3).join(', ');
+        const extraEnt = g.entities.size > 3 ? ` (+${g.entities.size - 3})` : '';
+
+        tr.innerHTML = `
+          <td>
+            <div><strong class="mono">${escapeHtml(g.defId)}</strong></div>
+            <div class="date-sub">${escapeHtml(g.description || g.title)}</div>
+          </td>
+          <td>${escapeHtml(g.category || '—')}</td>
+          <td><span class="gc-pill ${g.count >= 10 ? 'gc-pill-offline' : 'gc-pill-warning'}">${g.count}</span></td>
+          <td><div class="helper-text" style="color:inherit;">${escapeHtml(entPreview ? entPreview + extraEnt : '—')}</div></td>
+          <td><div class="date-main">${escapeHtml(fmtDate(g.lastTs))}</div></td>
+          <td style="text-align: right;">
+            <div class="action-group" style="justify-content: flex-end;"></div>
+          </td>
+        `;
+
+        const grp = tr.querySelector('.action-group');
+        const btnFilter = document.createElement('button');
+        btnFilter.type = 'button';
+        btnFilter.className = 'gc-btn gc-btn-secondary btn-xs';
+        btnFilter.textContent = 'Vedi occorrenze';
+        btnFilter.addEventListener('click', () => {
+          if (Array.from($('opsCodeSel').options).some((o) => o.value === g.defId)) {
+            $('opsCodeSel').value = g.defId;
+          } else {
+            $('opsFilterInput').value = g.defId;
+          }
+          $('opsViewSel').value = 'events';
+          applyFiltersAndRender();
+        });
+        grp.appendChild(btnFilter);
+
+        const catLink = document.createElement('a');
+        catLink.className = 'gc-btn gc-btn-secondary btn-xs';
+        catLink.href = CATALOG_BASE_URL;
+        catLink.target = '_blank';
+        catLink.rel = 'noopener noreferrer';
+        catLink.textContent = 'Catalogo ↗';
+        grp.appendChild(catLink);
+
+        tbody.appendChild(tr);
+      });
+  }
+
   async function runSingleClientSearch() {
     const app = window.MultiClientApp;
     const client = app.getActiveClient();
@@ -300,13 +574,26 @@
 
     try {
       const defsMap = await ensureDefinitions(client);
-      const rawEvents = await queryOperationalEvents(client, interval, 5);
+      const serverIds = resolveServerEventDefinitionIds(defsMap);
+
+      const [rawEvents, aggBuckets] = await Promise.all([
+        queryOperationalEvents(client, interval, 5, serverIds),
+        queryHourlyTimeline(client, interval, serverIds)
+      ]);
+
       opsState.activeClientKey = client.key;
       opsState.events = rawEvents.map((ev) => extractEventMeta(ev, defsMap));
 
       populateCategories(opsState.events);
       $('opsResultSubtitle').textContent = `Cliente: ${client.clientName} (${client.region}) · Finestra: ${$('opsPeriodSel').selectedOptions[0].textContent}`;
+      $('opsOpenGenesysLink').href = genesysOpsUrl(client);
       $('opsResultCard').classList.remove('hidden');
+
+      if (aggBuckets && aggBuckets.length) {
+        renderTimeline(aggBuckets, 'Aggregates API');
+      } else {
+        renderTimeline(buildClientHourlyBuckets(opsState.events), 'da eventi caricati');
+      }
 
       applyFiltersAndRender();
       setStatus(`Caricati ${opsState.events.length} eventi.`, 'ok');
@@ -348,7 +635,6 @@
       return { total, top };
     } catch (aggErr) {
       if (aggErr.status === 403) throw aggErr;
-      // Fallback a query dettagli se aggregates non supportato
       const events = await queryOperationalEvents(client, interval, 2);
       const counts = {};
       events.forEach((ev) => {
@@ -457,10 +743,10 @@
 
   function exportCsv() {
     if (!opsState.filtered.length) return;
-    const headers = ['Timestamp', 'Code', 'Category', 'EntityName', 'EntityId', 'ConversationId', 'Message'];
+    const headers = ['Timestamp', 'Code', 'Category', 'Severity', 'EntityName', 'EntityId', 'ConversationId', 'Message'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = opsState.filtered.map((m) => [
-      m.timestamp, m.defId, m.category, m.entityName, m.entityId, m.convId, m.message || m.title
+      m.timestamp, m.defId, m.category, m.severity, m.entityName, m.entityId, m.convId, m.message || m.title
     ].map(esc).join(','));
     downloadBlob('\uFEFF' + [headers.join(','), ...rows].join('\r\n'), 'text/csv;charset=utf-8;', `ops_events_${opsState.activeClientKey || 'client'}.csv`);
   }
@@ -479,10 +765,21 @@
       $('opsCustomPeriod').classList.toggle('hidden', $('opsPeriodSel').value !== 'custom');
     });
 
+    document.querySelectorAll('#opsPresetBar .ops-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        opsState.activePreset = btn.dataset.preset || 'ALL';
+        document.querySelectorAll('#opsPresetBar .ops-preset-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        $('opsCodeSel').value = 'ALL';
+        if (opsState.events.length) applyFiltersAndRender();
+      });
+    });
+
     $('opsSearchBtn').addEventListener('click', runSingleClientSearch);
     $('opsScanAllBtn').addEventListener('click', runMultiClientScan);
+    $('opsCodeSel').addEventListener('change', applyFiltersAndRender);
     $('opsCategorySel').addEventListener('change', applyFiltersAndRender);
     $('opsFilterInput').addEventListener('input', applyFiltersAndRender);
+    $('opsViewSel').addEventListener('change', applyFiltersAndRender);
     $('opsExportCsvBtn').addEventListener('click', exportCsv);
     $('opsExportJsonBtn').addEventListener('click', exportJson);
   }

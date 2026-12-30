@@ -562,7 +562,16 @@
             </button>
           </div>
 
-          <div class="form-grid">
+          <div class="ops-presets" id="opsPresetBar">
+            <span class="helper-text" style="font-weight: 600;">Preset rapidi:</span>
+            <button type="button" class="ops-preset-btn active" data-preset="ALL">Tutti</button>
+            <button type="button" class="ops-preset-btn" data-preset="ARCHITECT">Architect</button>
+            <button type="button" class="ops-preset-btn" data-preset="DATA_ACTIONS">Data Actions / Integrations</button>
+            <button type="button" class="ops-preset-btn" data-preset="LIMIT">Limits &amp; Rate</button>
+            <button type="button" class="ops-preset-btn" data-preset="TELEPHONY">Telephony</button>
+          </div>
+
+          <div class="form-grid" style="margin-top: 10px;">
             <label class="field">
               <span>Periodo</span>
               <select id="opsPeriodSel" class="form-select">
@@ -575,15 +584,22 @@
             </label>
 
             <label class="field">
-              <span>Categoria / Servizio</span>
+              <span>Codice Evento (Catalogo / Filtro Server)</span>
+              <select id="opsCodeSel" class="form-select">
+                <option value="ALL">Tutti i codici (o preset attivo)</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Categoria</span>
               <select id="opsCategorySel" class="form-select">
                 <option value="ALL">Tutte le categorie</option>
               </select>
             </label>
 
             <label class="field">
-              <span>Filtra codice / testo / entityId</span>
-              <input type="text" id="opsFilterInput" class="form-input" placeholder="es. ARCHITECT, 404, DataAction, conversationId..." autocomplete="off" />
+              <span>Filtra testo / entityId / conversationId</span>
+              <input type="text" id="opsFilterInput" class="form-input" placeholder="es. 404, DataAction, UUID..." autocomplete="off" />
             </label>
           </div>
 
@@ -636,7 +652,17 @@
               <div class="card-title">Eventi Operational Console</div>
               <div class="card-subtitle" id="opsResultSubtitle">—</div>
             </div>
-            <div class="step3-header-actions">
+            <div class="step3-header-actions" style="flex-wrap: wrap;">
+              <select id="opsViewSel" class="form-select" style="width: auto; padding: 5px 10px; font-size: 12.5px;">
+                <option value="events" selected>Lista Eventi</option>
+                <option value="grouped">Raggruppa per Codice</option>
+              </select>
+              <a id="opsOpenCatalogLink" class="gc-btn gc-btn-secondary btn-sm" href="https://developer.genesys.cloud/platform/operational-event-catalog/" target="_blank" rel="noopener noreferrer">
+                Event Catalog ↗
+              </a>
+              <a id="opsOpenGenesysLink" class="gc-btn gc-btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
+                Apri su Genesys ↗
+              </a>
               <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsExportCsvBtn" disabled>Esporta CSV</button>
               <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsExportJsonBtn" disabled>Esporta JSON</button>
             </div>
@@ -661,6 +687,16 @@
             </div>
           </div>
 
+          <!-- Timeline oraria picchi -->
+          <div id="opsTimelineBox" class="ops-timeline-box hidden">
+            <div class="ops-timeline-head">
+              <span>Distribuzione temporale (picchi per fascia oraria)</span>
+              <span id="opsTimelineMeta" class="helper-text"></span>
+            </div>
+            <div id="opsTimelineBars" class="ops-timeline-bars"></div>
+          </div>
+
+          <!-- Vista Lista Eventi -->
           <div class="table-wrap" id="opsTableWrap">
             <table class="audit-table">
               <thead>
@@ -673,6 +709,23 @@
                 </tr>
               </thead>
               <tbody id="opsTbody"></tbody>
+            </table>
+          </div>
+
+          <!-- Vista Raggruppata per Codice -->
+          <div class="table-wrap hidden" id="opsGroupedWrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Codice / Descrizione</th>
+                  <th>Categoria</th>
+                  <th>Occorrenze</th>
+                  <th>Entità coinvolte</th>
+                  <th>Ultimo Evento</th>
+                  <th style="text-align: right;">Azioni</th>
+                </tr>
+              </thead>
+              <tbody id="opsGroupedTbody"></tbody>
             </table>
           </div>
 
