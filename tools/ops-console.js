@@ -155,17 +155,23 @@
     return null;
   }
 
-  async function queryOperationalEvents(client, interval, maxPages = 5, eventDefinitionIds = null, entityUuid = '') {
+  async function queryOperationalEvents(client, interval, maxPages = 15, eventDefinitionIds = null, entityUuid = '', onProgress = null) {
     const collected = [];
     let pageNumber = 1;
-    let pageCount = 1;
+    let nextPath = '/api/v2/usage/events/query?pageSize=100';
+    let cursor = null;
 
-    do {
+    for (let page = 1; page <= maxPages; page++) {
       const body = {
         interval,
-        pageSize: 100,
-        pageNumber
+        pageSize: 100
       };
+      if (!nextPath.includes('cursor=') && !nextPath.includes('after=')) {
+        body.pageNumber = pageNumber;
+      }
+      if (cursor && !nextPath.includes('cursor=')) {
+        body.cursor = cursor;
+      }
       if (eventDefinitionIds && eventDefinitionIds.length) {
         body.eventDefinitionIds = eventDefinitionIds;
       }
@@ -175,7 +181,7 @@
 
       let res;
       try {
-        res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/query', {
+        res = await window.MultiClientApp.clientApiFetchFor(client, nextPath, {
           method: 'POST',
           body: JSON.stringify(body)
         });
@@ -183,7 +189,7 @@
         if (err.status === 400 && (body.eventDefinitionIds || body.entityIds)) {
           delete body.eventDefinitionIds;
           delete body.entityIds;
-          res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/query', {
+          res = await window.MultiClientApp.clientApiFetchFor(client, nextPath, {
             method: 'POST',
             body: JSON.stringify(body)
           });
@@ -194,9 +200,25 @@
 
       const list = res.entities || res.results || [];
       collected.push(...list);
-      pageCount = res.pageCount || 1;
-      pageNumber++;
-    } while (pageNumber <= pageCount && pageNumber <= maxPages);
+      if (onProgress) onProgress(collected.length, page);
+
+      if (!list.length) break;
+
+      if (res.nextUri) {
+        nextPath = res.nextUri;
+        cursor = res.cursor || null;
+      } else if (res.cursor) {
+        cursor = res.cursor;
+        nextPath = `/api/v2/usage/events/query?pageSize=100&cursor=${encodeURIComponent(cursor)}`;
+      } else if (res.after) {
+        nextPath = `/api/v2/usage/events/query?pageSize=100&after=${encodeURIComponent(res.after)}`;
+      } else if (res.pageCount && pageNumber < res.pageCount) {
+        pageNumber++;
+        nextPath = `/api/v2/usage/events/query?pageSize=100&pageNumber=${pageNumber}`;
+      } else {
+        break;
+      }
+    }
 
     return collected;
   }
@@ -755,7 +777,9 @@
       const granularity = pickGranularity(interval);
 
       const [rawEvents, aggBuckets] = await Promise.all([
-        queryOperationalEvents(client, interval, 5, serverIds, entityUuid),
+        queryOperationalEvents(client, interval, 15, serverIds, entityUuid, (cnt) => {
+          setStatus(`Caricamento eventi su ${client.clientName}... (${cnt})`, 'busy');
+        }),
         queryTrendBuckets(client, interval, serverIds, entityUuid, granularity)
       ]);
 
