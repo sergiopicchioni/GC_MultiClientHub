@@ -823,11 +823,13 @@
       let total = 0;
       const counts = {};
       results.forEach((grp) => {
-        const code = (grp.group && grp.group.eventDefinitionId) || 'N/D';
+        const code = (grp.group && (grp.group.eventDefinitionId || grp.group.eventDefinition)) || 'N/D';
         let cnt = 0;
         (grp.data || []).forEach((d) => {
+          if (d.count != null) cnt += Number(d.count);
           (d.metrics || []).forEach((m) => {
-            cnt += Number(m.stats && m.stats.count != null ? m.stats.count : 0);
+            if (m.stats && m.stats.count != null) cnt += Number(m.stats.count);
+            else if (m.count != null) cnt += Number(m.count);
           });
         });
         if (cnt > 0) {
@@ -835,19 +837,23 @@
           counts[code] = (counts[code] || 0) + cnt;
         }
       });
-      const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-      return { total, top };
+      if (total > 0) {
+        const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+        return { total, top };
+      }
     } catch (aggErr) {
       if (aggErr.status === 403) throw aggErr;
-      const events = await queryOperationalEvents(client, interval, 2);
-      const counts = {};
-      events.forEach((ev) => {
-        const code = (ev.eventDefinition && ev.eventDefinition.id) || ev.eventDefinitionId || ev.definitionId || 'N/D';
-        counts[code] = (counts[code] || 0) + 1;
-      });
-      const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-      return { total: events.length, top };
     }
+
+    // Fallback a /usage/events/query se aggregates non supportato o restituisce 0
+    const events = await queryOperationalEvents(client, interval, 3);
+    const counts = {};
+    events.forEach((ev) => {
+      const code = (ev.eventDefinition && ev.eventDefinition.id) || ev.eventDefinitionId || ev.definitionId || 'N/D';
+      counts[code] = (counts[code] || 0) + 1;
+    });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    return { total: events.length, top };
   }
 
   async function runMultiClientScan() {
