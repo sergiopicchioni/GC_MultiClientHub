@@ -7,7 +7,7 @@
   const PRESET_PREFIXES = {
     ALL: [],
     ARCHITECT: ['ARCHITECT'],
-    DATA_ACTIONS: ['DATA_ACTIONS', 'DATAACTION', 'INTEGRATIONS', 'ACTION'],
+    DATA_ACTIONS: ['DATA_ACTIONS', 'DATAACTION', 'INTEGRATIONS', 'INTEGRATION', 'ACTION'],
     LIMIT: ['LIMIT', 'LIMITS', 'RATE_LIMIT'],
     TELEPHONY: ['TELEPHONY', 'EDGE', 'TRUNK', 'SIP']
   };
@@ -17,7 +17,8 @@
     events: [],
     filtered: [],
     activeClientKey: '',
-    activePreset: 'ALL'
+    activePreset: 'ALL',
+    lastInterval: ''
   };
 
   const $ = (id) => document.getElementById(id);
@@ -66,10 +67,21 @@
       '6h': 6 * 3600000,
       '24h': 24 * 3600000,
       '3d': 3 * 86400000,
-      '7d': 7 * 86400000
+      '7d': 7 * 86400000,
+      '14d': 14 * 86400000,
+      '30d': 30 * 86400000
     };
     const span = mapMs[sel] || 24 * 3600000;
     return `${new Date(now - span).toISOString()}/${new Date(now).toISOString()}`;
+  }
+
+  function pickGranularity(interval) {
+    const [s, e] = String(interval).split('/');
+    const ms = new Date(e).getTime() - new Date(s).getTime();
+    const days = ms / 86400000;
+    if (days <= 3.1) return 'PT1H';
+    if (days <= 7.5) return 'PT6H';
+    return 'P1D';
   }
 
   function genesysOpsUrl(client) {
@@ -79,6 +91,7 @@
 
   async function ensureDefinitions(client) {
     if (opsState.definitionsByClient[client.key]) {
+      populateCodeSelect(opsState.definitionsByClient[client.key]);
       return opsState.definitionsByClient[client.key];
     }
     const map = new Map();
@@ -88,9 +101,7 @@
       list.forEach((d) => {
         if (d.id) map.set(d.id, d);
       });
-    } catch {
-      // Non bloccante se l'endpoint definitions non è accessibile
-    }
+    } catch {}
     opsState.definitionsByClient[client.key] = map;
     populateCodeSelect(map);
     return map;
@@ -100,7 +111,7 @@
     const sel = $('opsCodeSel');
     if (!sel) return;
     const prev = sel.value || 'ALL';
-    sel.innerHTML = '<option value="ALL">Tutti i codici (o preset attivo)</option>';
+    sel.innerHTML = '<option value="ALL">ALL (tutti o preset attivo)</option>';
     Array.from(defsMap.values())
       .sort((a, b) => String(a.id).localeCompare(String(b.id)))
       .forEach((d) => {
@@ -109,6 +120,12 @@
         opt.textContent = d.name ? `${d.id} — ${d.name}` : d.id;
         sel.appendChild(opt);
       });
+    if (prev !== 'ALL' && !Array.from(sel.options).some((o) => o.value === prev)) {
+      const customOpt = document.createElement('option');
+      customOpt.value = prev;
+      customOpt.textContent = prev;
+      sel.appendChild(customOpt);
+    }
     if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
   }
 
@@ -135,7 +152,7 @@
     return null;
   }
 
-  async function queryOperationalEvents(client, interval, maxPages = 5, eventDefinitionIds = null) {
+  async function queryOperationalEvents(client, interval, maxPages = 5, eventDefinitionIds = null, entityUuid = '') {
     const collected = [];
     let pageNumber = 1;
     let pageCount = 1;
@@ -149,6 +166,9 @@
       if (eventDefinitionIds && eventDefinitionIds.length) {
         body.eventDefinitionIds = eventDefinitionIds;
       }
+      if (entityUuid) {
+        body.entityIds = [entityUuid];
+      }
 
       let res;
       try {
@@ -157,9 +177,9 @@
           body: JSON.stringify(body)
         });
       } catch (err) {
-        // Se il tenant rifiuta eventDefinitionIds con 400, riprova senza filtro server
-        if (err.status === 400 && body.eventDefinitionIds) {
+        if (err.status === 400 && (body.eventDefinitionIds || body.entityIds)) {
           delete body.eventDefinitionIds;
+          delete body.entityIds;
           res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/query', {
             method: 'POST',
             body: JSON.stringify(body)
@@ -178,97 +198,217 @@
     return collected;
   }
 
-  async function queryHourlyTimeline(client, interval, eventDefinitionIds) {
+  async function queryTrendBuckets(client, interval, eventDefinitionIds, entityUuid, granularity) {
     try {
-      const body = {
-        interval,
-        granularity: 'PT1H'
-      };
+      const predicates = [];
       if (eventDefinitionIds && eventDefinitionIds.length) {
+        eventDefinitionIds.forEach((id) => predicates.push({
+          type: 'dimension',
+          dimension: 'eventDefinitionId',
+          operator: 'matches',
+          value: id
+        }));
+      }
+
+      const body = { interval, granularity };
+      if (predicates.length === 1) {
+        body.filter = { type: 'and', predicates };
+      } else if (predicates.length > 1) {
+        body.filter = { type: 'or', predicates };
+      }
+      if (entityUuid && body.filter) {
         body.filter = {
-          type: 'or',
-          predicates: eventDefinitionIds.map((id) => ({
-            type: 'dimension',
-            dimension: 'eventDefinitionId',
-            operator: 'matches',
-            value: id
-          }))
+          type: 'and',
+          predicates: [
+            body.filter,
+            { type: 'dimension', dimension: 'entityId', operator: 'matches', value: entityUuid }
+          ]
+        };
+      } else if (entityUuid) {
+        body.filter = {
+          type: 'and',
+          predicates: [{ type: 'dimension', dimension: 'entityId', operator: 'matches', value: entityUuid }]
         };
       }
+
       const agg = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/usage/events/aggregates/query', {
         method: 'POST',
         body: JSON.stringify(body)
       });
-      const buckets = [];
+
+      const merged = new Map();
       (agg.results || []).forEach((grp) => {
         (grp.data || []).forEach((d) => {
           let cnt = 0;
           (d.metrics || []).forEach((m) => {
             cnt += Number(m.stats && m.stats.count != null ? m.stats.count : 0);
           });
-          if (d.interval) buckets.push({ interval: d.interval, count: cnt });
+          if (d.interval) {
+            merged.set(d.interval, (merged.get(d.interval) || 0) + cnt);
+          }
         });
       });
-      if (!buckets.length) return null;
 
-      // Unisci bucket con stesso interval
-      const merged = new Map();
-      buckets.forEach((b) => merged.set(b.interval, (merged.get(b.interval) || 0) + b.count));
+      if (!merged.size) return null;
       return Array.from(merged.entries())
         .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([iv, count]) => ({ label: formatBucketLabel(iv.split('/')[0]), count }));
+        .map(([iv, count]) => ({
+          iso: iv.split('/')[0],
+          label: formatBucketLabel(iv.split('/')[0], granularity),
+          count
+        }));
     } catch {
       return null;
     }
   }
 
-  function formatBucketLabel(iso) {
+  function formatBucketLabel(iso, granularity) {
     const d = new Date(iso);
     if (isNaN(d)) return iso;
+    if (granularity === 'P1D') {
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+    }
     return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:00`;
   }
 
-  function buildClientHourlyBuckets(eventsMeta) {
+  function buildClientTrendBuckets(eventsMeta, granularity) {
     if (!eventsMeta.length) return [];
-    const byHour = new Map();
+    const byBucket = new Map();
     eventsMeta.forEach((m) => {
       if (!m.timestamp) return;
       const d = new Date(m.timestamp);
       if (isNaN(d)) return;
-      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
-      byHour.set(key, (byHour.get(key) || 0) + 1);
+      let key;
+      if (granularity === 'P1D') {
+        key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T00:00:00`;
+      } else if (granularity === 'PT6H') {
+        const h6 = Math.floor(d.getHours() / 6) * 6;
+        key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(h6)}:00:00`;
+      } else {
+        key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00:00`;
+      }
+      byBucket.set(key, (byBucket.get(key) || 0) + 1);
     });
-    return Array.from(byHour.entries())
+    return Array.from(byBucket.entries())
       .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([k, count]) => ({ label: formatBucketLabel(k), count }));
+      .map(([k, count]) => ({ iso: k, label: formatBucketLabel(k, granularity), count }));
   }
 
-  function renderTimeline(buckets, sourceLabel) {
+  function renderTrendChart(buckets, granularity, codeLabel, sourceLabel) {
     const box = $('opsTimelineBox');
-    const bars = $('opsTimelineBars');
-    bars.textContent = '';
+    const svg = $('opsTrendSvg');
+    const tooltip = $('opsTrendTooltip');
+    tooltip.classList.add('hidden');
+    svg.textContent = '';
 
     if (!buckets || !buckets.length) {
       box.classList.add('hidden');
       return;
     }
 
-    const max = Math.max(...buckets.map((b) => b.count), 1);
-    const slice = buckets.slice(-48); // max 48 barre leggibili
-    $('opsTimelineMeta').textContent = `${slice.length} fasce orarie (${sourceLabel})`;
+    const total = buckets.reduce((acc, b) => acc + b.count, 0);
+    const pill = $('opsTrendCodePill');
+    if (codeLabel && codeLabel !== 'ALL') {
+      pill.textContent = codeLabel;
+      pill.classList.remove('hidden');
+    } else {
+      pill.classList.add('hidden');
+    }
+    const granLabel = granularity === 'P1D' ? 'Giornaliera' : (granularity === 'PT6H' ? '6 ore' : 'Oraria');
+    $('opsTimelineMeta').textContent = `${granLabel} (${granularity}) · ${total} eventi · ${sourceLabel}`;
 
-    slice.forEach((b) => {
-      const col = document.createElement('div');
-      col.className = 'ops-bar-col';
-      col.title = `${b.label} — ${b.count} event${b.count === 1 ? 'o' : 'i'}`;
+    const W = 800;
+    const H = 170;
+    const padL = 36;
+    const padR = 14;
+    const padT = 14;
+    const padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const maxVal = Math.max(...buckets.map((b) => b.count), 1);
 
-      const fill = document.createElement('div');
-      const pct = b.count === 0 ? 4 : Math.max(10, Math.round((b.count / max) * 100));
-      fill.className = 'ops-bar-fill' + (b.count === 0 ? ' zero' : (b.count >= max * 0.75 && max >= 5 ? ' high' : ''));
-      fill.style.height = `${pct}%`;
+    const NS = 'http://www.w3.org/2000/svg';
+    const mk = (tag, attrs) => {
+      const el = document.createElementNS(NS, tag);
+      Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, String(v)));
+      return el;
+    };
 
-      col.appendChild(fill);
-      bars.appendChild(col);
+    // Griglia orizzontale (0, mid, max)
+    [0, 0.5, 1].forEach((ratio) => {
+      const y = padT + plotH * (1 - ratio);
+      const val = Math.round(maxVal * ratio);
+      svg.appendChild(mk('line', {
+        x1: padL, y1: y, x2: W - padR, y2: y,
+        stroke: 'rgba(148, 163, 184, 0.25)',
+        'stroke-dasharray': ratio === 0 ? '' : '3 3'
+      }));
+      const txt = mk('text', {
+        x: padL - 6, y: y + 4,
+        'text-anchor': 'end',
+        fill: '#94a3b8',
+        'font-size': '10'
+      });
+      txt.textContent = String(val);
+      svg.appendChild(txt);
+    });
+
+    const pts = buckets.map((b, i) => {
+      const x = buckets.length === 1 ? padL + plotW / 2 : padL + (i / (buckets.length - 1)) * plotW;
+      const y = padT + plotH * (1 - b.count / maxVal);
+      return { x, y, b };
+    });
+
+    if (pts.length > 1) {
+      const areaD = `M ${pts[0].x} ${padT + plotH} ` +
+        pts.map((p) => `L ${p.x} ${p.y}`).join(' ') +
+        ` L ${pts[pts.length - 1].x} ${padT + plotH} Z`;
+      svg.appendChild(mk('path', {
+        d: areaD,
+        fill: 'rgba(37, 99, 235, 0.14)'
+      }));
+
+      const lineD = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+      svg.appendChild(mk('path', {
+        d: lineD,
+        fill: 'none',
+        stroke: '#2563eb',
+        'stroke-width': '2.2',
+        'stroke-linejoin': 'round',
+        'stroke-linecap': 'round'
+      }));
+    }
+
+    // Label asse X (max 6 tick)
+    const step = Math.max(1, Math.ceil(pts.length / 6));
+    pts.forEach((p, idx) => {
+      if (idx % step === 0 || idx === pts.length - 1) {
+        const lbl = mk('text', {
+          x: p.x, y: H - 6,
+          'text-anchor': idx === 0 ? 'start' : (idx === pts.length - 1 ? 'end' : 'middle'),
+          fill: '#94a3b8',
+          'font-size': '10'
+        });
+        lbl.textContent = p.b.label;
+        svg.appendChild(lbl);
+      }
+
+      const dot = mk('circle', {
+        cx: p.x, cy: p.y,
+        r: pts.length > 35 ? 3 : 4.2,
+        fill: p.b.count > 0 ? '#2563eb' : '#94a3b8',
+        stroke: '#ffffff',
+        'stroke-width': '1.4',
+        style: 'cursor:pointer;'
+      });
+      dot.addEventListener('mouseenter', () => {
+        tooltip.textContent = `${p.b.label}: ${p.b.count} event${p.b.count === 1 ? 'o' : 'i'}`;
+        tooltip.style.left = `${(p.x / W) * 100}%`;
+        tooltip.style.top = `${(p.y / H) * 100}%`;
+        tooltip.classList.remove('hidden');
+      });
+      dot.addEventListener('mouseleave', () => tooltip.classList.add('hidden'));
+      svg.appendChild(dot);
     });
 
     box.classList.remove('hidden');
@@ -308,7 +448,7 @@
     const cats = new Set();
     eventsMeta.forEach((m) => { if (m.category) cats.add(m.category); });
 
-    sel.innerHTML = '<option value="ALL">Tutte le categorie</option>';
+    sel.innerHTML = '<option value="ALL">Tutte</option>';
     Array.from(cats).sort().forEach((c) => {
       const opt = document.createElement('option');
       opt.value = c;
@@ -321,12 +461,17 @@
   function applyFiltersAndRender() {
     const cat = $('opsCategorySel').value;
     const codeFilter = $('opsCodeSel').value;
+    const entityTerm = $('opsEntityInput').value.trim().toLowerCase();
     const term = $('opsFilterInput').value.trim().toLowerCase();
 
     const filtered = opsState.events.filter((m) => {
       if (!matchesPreset(m.defId, m.category, opsState.activePreset)) return false;
       if (codeFilter !== 'ALL' && m.defId !== codeFilter) return false;
       if (cat !== 'ALL' && m.category !== cat) return false;
+      if (entityTerm) {
+        const entHay = `${m.entityId} ${m.entityName}`.toLowerCase();
+        if (!entHay.includes(entityTerm)) return false;
+      }
       if (term) {
         const hay = [
           m.defId, m.category, m.title, m.entityId, m.entityName, m.convId, m.message,
@@ -340,8 +485,7 @@
     opsState.filtered = filtered;
     renderKpis(filtered);
 
-    const view = $('opsViewSel').value;
-    if (view === 'grouped') {
+    if ($('opsGroupedToggle').checked) {
       $('opsTableWrap').classList.add('hidden');
       renderGroupedTable(filtered);
     } else {
@@ -375,16 +519,52 @@
     $('opsKpiLast').textContent = fmtDate(latest.timestamp);
   }
 
+  async function focusOnEventCode(defId) {
+    if (!defId) return;
+    const sel = $('opsCodeSel');
+    if (!Array.from(sel.options).some((o) => o.value === defId)) {
+      const opt = document.createElement('option');
+      opt.value = defId;
+      opt.textContent = defId;
+      sel.appendChild(opt);
+    }
+    sel.value = defId;
+    await refreshTrendForSelection();
+    applyFiltersAndRender();
+  }
+
+  async function refreshTrendForSelection() {
+    const client = window.MultiClientApp.getActiveClient();
+    if (!client || !opsState.lastInterval) return;
+
+    const defsMap = opsState.definitionsByClient[client.key] || new Map();
+    const serverIds = resolveServerEventDefinitionIds(defsMap);
+    const entityRaw = $('opsEntityInput').value.trim();
+    const entityUuid = UUID_RE.test(entityRaw) ? entityRaw : '';
+    const granularity = pickGranularity(opsState.lastInterval);
+    const selectedCode = $('opsCodeSel').value;
+
+    const aggBuckets = await queryTrendBuckets(client, opsState.lastInterval, serverIds, entityUuid, granularity);
+    if (aggBuckets && aggBuckets.length) {
+      renderTrendChart(aggBuckets, granularity, selectedCode, 'Aggregates API');
+    } else {
+      const clientFiltered = selectedCode !== 'ALL'
+        ? opsState.events.filter((m) => m.defId === selectedCode)
+        : opsState.events;
+      renderTrendChart(buildClientTrendBuckets(clientFiltered, granularity), granularity, selectedCode, 'da eventi caricati');
+    }
+  }
+
   function openEventDetail(meta) {
     const client = window.MultiClientApp.getActiveClient();
     const gcUrl = genesysOpsUrl(client);
     $('detailModalTitle').textContent = `Operational Event · ${meta.defId || meta.title}`;
     $('detailModalBody').innerHTML = `
       <div class="detail-kv-grid">
-        <div class="detail-kv"><span>Codice</span><div class="mono">${escapeHtml(meta.defId || '—')}</div></div>
+        <div class="detail-kv"><span>Event Definition ID</span><div class="mono">${escapeHtml(meta.defId || '—')}</div></div>
         <div class="detail-kv"><span>Categoria / Severità</span><div>${escapeHtml(meta.category || '—')}${meta.severity ? ` · ${escapeHtml(meta.severity)}` : ''}</div></div>
-        <div class="detail-kv"><span>Data / Ora</span><div>${escapeHtml(fmtDate(meta.timestamp))}</div></div>
-        <div class="detail-kv"><span>Entità</span><div>${escapeHtml(meta.entityName || meta.entityId || '—')}</div></div>
+        <div class="detail-kv"><span>Timestamp</span><div>${escapeHtml(fmtDate(meta.timestamp))}</div></div>
+        <div class="detail-kv"><span>Entity Name / ID</span><div>${escapeHtml(meta.entityName || '—')} <span class="mono">${escapeHtml(meta.entityId || '')}</span></div></div>
         <div class="detail-kv"><span>Conversation ID</span><div class="mono">${escapeHtml(meta.convId || '—')}</div></div>
       </div>
       ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
@@ -421,7 +601,7 @@
         tr.innerHTML = `
           <td><div class="date-main">${escapeHtml(fmtDate(m.timestamp))}</div></td>
           <td>
-            <div><strong class="mono">${escapeHtml(m.defId || '—')}</strong></div>
+            <div class="ops-code-cell"></div>
             <div class="date-sub">${escapeHtml(m.category)}${m.severity ? ` · ${escapeHtml(m.severity)}` : ''}</div>
           </td>
           <td>
@@ -433,6 +613,14 @@
             <div class="action-group" style="justify-content: flex-end; flex-wrap: wrap;"></div>
           </td>
         `;
+
+        const codeBtn = document.createElement('button');
+        codeBtn.type = 'button';
+        codeBtn.className = 'ops-code-link';
+        codeBtn.textContent = m.defId || '—';
+        codeBtn.title = 'Clicca per filtrare e vedere il grafico trend di questo codice';
+        codeBtn.addEventListener('click', () => focusOnEventCode(m.defId));
+        tr.querySelector('.ops-code-cell').appendChild(codeBtn);
 
         const grp = tr.querySelector('.action-group');
         if (m.convId) {
@@ -459,7 +647,7 @@
         const btnDet = document.createElement('button');
         btnDet.type = 'button';
         btnDet.className = 'gc-btn gc-btn-secondary btn-xs';
-        btnDet.textContent = 'Dettagli';
+        btnDet.textContent = 'Additional Details';
         btnDet.addEventListener('click', () => openEventDetail(m));
         grp.appendChild(btnDet);
 
@@ -511,7 +699,7 @@
 
         tr.innerHTML = `
           <td>
-            <div><strong class="mono">${escapeHtml(g.defId)}</strong></div>
+            <div class="ops-code-cell"></div>
             <div class="date-sub">${escapeHtml(g.description || g.title)}</div>
           </td>
           <td>${escapeHtml(g.category || '—')}</td>
@@ -523,19 +711,25 @@
           </td>
         `;
 
+        const codeBtn = document.createElement('button');
+        codeBtn.type = 'button';
+        codeBtn.className = 'ops-code-link';
+        codeBtn.textContent = g.defId;
+        codeBtn.title = 'Clicca per vedere trend e occorrenze';
+        codeBtn.addEventListener('click', async () => {
+          $('opsGroupedToggle').checked = false;
+          await focusOnEventCode(g.defId);
+        });
+        tr.querySelector('.ops-code-cell').appendChild(codeBtn);
+
         const grp = tr.querySelector('.action-group');
         const btnFilter = document.createElement('button');
         btnFilter.type = 'button';
         btnFilter.className = 'gc-btn gc-btn-secondary btn-xs';
-        btnFilter.textContent = 'Vedi occorrenze';
-        btnFilter.addEventListener('click', () => {
-          if (Array.from($('opsCodeSel').options).some((o) => o.value === g.defId)) {
-            $('opsCodeSel').value = g.defId;
-          } else {
-            $('opsFilterInput').value = g.defId;
-          }
-          $('opsViewSel').value = 'events';
-          applyFiltersAndRender();
+        btnFilter.textContent = 'Trend & Eventi';
+        btnFilter.addEventListener('click', async () => {
+          $('opsGroupedToggle').checked = false;
+          await focusOnEventCode(g.defId);
         });
         grp.appendChild(btnFilter);
 
@@ -575,13 +769,17 @@
     try {
       const defsMap = await ensureDefinitions(client);
       const serverIds = resolveServerEventDefinitionIds(defsMap);
+      const entityRaw = $('opsEntityInput').value.trim();
+      const entityUuid = UUID_RE.test(entityRaw) ? entityRaw : '';
+      const granularity = pickGranularity(interval);
 
       const [rawEvents, aggBuckets] = await Promise.all([
-        queryOperationalEvents(client, interval, 5, serverIds),
-        queryHourlyTimeline(client, interval, serverIds)
+        queryOperationalEvents(client, interval, 5, serverIds, entityUuid),
+        queryTrendBuckets(client, interval, serverIds, entityUuid, granularity)
       ]);
 
       opsState.activeClientKey = client.key;
+      opsState.lastInterval = interval;
       opsState.events = rawEvents.map((ev) => extractEventMeta(ev, defsMap));
 
       populateCategories(opsState.events);
@@ -589,10 +787,11 @@
       $('opsOpenGenesysLink').href = genesysOpsUrl(client);
       $('opsResultCard').classList.remove('hidden');
 
+      const selectedCode = $('opsCodeSel').value;
       if (aggBuckets && aggBuckets.length) {
-        renderTimeline(aggBuckets, 'Aggregates API');
+        renderTrendChart(aggBuckets, granularity, selectedCode, 'Aggregates API');
       } else {
-        renderTimeline(buildClientHourlyBuckets(opsState.events), 'da eventi caricati');
+        renderTrendChart(buildClientTrendBuckets(opsState.events, granularity), granularity, selectedCode, 'da eventi caricati');
       }
 
       applyFiltersAndRender();
@@ -743,7 +942,7 @@
 
   function exportCsv() {
     if (!opsState.filtered.length) return;
-    const headers = ['Timestamp', 'Code', 'Category', 'Severity', 'EntityName', 'EntityId', 'ConversationId', 'Message'];
+    const headers = ['Timestamp', 'EventDefinitionId', 'Category', 'Severity', 'EntityName', 'EntityId', 'ConversationId', 'Message'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = opsState.filtered.map((m) => [
       m.timestamp, m.defId, m.category, m.severity, m.entityName, m.entityId, m.convId, m.message || m.title
@@ -766,20 +965,29 @@
     });
 
     document.querySelectorAll('#opsPresetBar .ops-preset-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         opsState.activePreset = btn.dataset.preset || 'ALL';
         document.querySelectorAll('#opsPresetBar .ops-preset-btn').forEach((b) => b.classList.toggle('active', b === btn));
         $('opsCodeSel').value = 'ALL';
-        if (opsState.events.length) applyFiltersAndRender();
+        if (opsState.events.length) {
+          await refreshTrendForSelection();
+          applyFiltersAndRender();
+        }
       });
     });
 
     $('opsSearchBtn').addEventListener('click', runSingleClientSearch);
     $('opsScanAllBtn').addEventListener('click', runMultiClientScan);
-    $('opsCodeSel').addEventListener('change', applyFiltersAndRender);
+    $('opsCodeSel').addEventListener('change', async () => {
+      if (opsState.events.length) {
+        await refreshTrendForSelection();
+        applyFiltersAndRender();
+      }
+    });
+    $('opsEntityInput').addEventListener('input', applyFiltersAndRender);
     $('opsCategorySel').addEventListener('change', applyFiltersAndRender);
     $('opsFilterInput').addEventListener('input', applyFiltersAndRender);
-    $('opsViewSel').addEventListener('change', applyFiltersAndRender);
+    $('opsGroupedToggle').addEventListener('change', applyFiltersAndRender);
     $('opsExportCsvBtn').addEventListener('click', exportCsv);
     $('opsExportJsonBtn').addEventListener('click', exportJson);
   }

@@ -579,27 +579,32 @@
                 <option value="24h" selected>Ultime 24 ore</option>
                 <option value="3d">Ultimi 3 giorni</option>
                 <option value="7d">Ultimi 7 giorni</option>
+                <option value="14d">Ultimi 14 giorni</option>
+                <option value="30d">Ultimi 30 giorni</option>
                 <option value="custom">Personalizzato...</option>
               </select>
             </label>
 
             <label class="field">
-              <span>Codice Evento (Catalogo / Filtro Server)</span>
+              <span>Event Definition ID (per Trend / Filtro Server)</span>
               <select id="opsCodeSel" class="form-select">
-                <option value="ALL">Tutti i codici (o preset attivo)</option>
+                <option value="ALL">ALL (tutti o preset attivo)</option>
               </select>
             </label>
 
             <label class="field">
-              <span>Categoria</span>
-              <select id="opsCategorySel" class="form-select">
-                <option value="ALL">Tutte le categorie</option>
-              </select>
+              <span>Entity Name or ID</span>
+              <input type="text" id="opsEntityInput" class="form-input" placeholder="Nome entità o UUID..." autocomplete="off" />
             </label>
 
             <label class="field">
-              <span>Filtra testo / entityId / conversationId</span>
-              <input type="text" id="opsFilterInput" class="form-input" placeholder="es. 404, DataAction, UUID..." autocomplete="off" />
+              <span>Categoria / Testo libero</span>
+              <div class="input-with-btn">
+                <select id="opsCategorySel" class="form-select" style="max-width: 150px;">
+                  <option value="ALL">Tutte</option>
+                </select>
+                <input type="text" id="opsFilterInput" class="form-input" placeholder="Filtra testo..." autocomplete="off" />
+              </div>
             </label>
           </div>
 
@@ -653,10 +658,6 @@
               <div class="card-subtitle" id="opsResultSubtitle">—</div>
             </div>
             <div class="step3-header-actions" style="flex-wrap: wrap;">
-              <select id="opsViewSel" class="form-select" style="width: auto; padding: 5px 10px; font-size: 12.5px;">
-                <option value="events" selected>Lista Eventi</option>
-                <option value="grouped">Raggruppa per Codice</option>
-              </select>
               <a id="opsOpenCatalogLink" class="gc-btn gc-btn-secondary btn-sm" href="https://developer.genesys.cloud/platform/operational-event-catalog/" target="_blank" rel="noopener noreferrer">
                 Event Catalog ↗
               </a>
@@ -687,13 +688,29 @@
             </div>
           </div>
 
-          <!-- Timeline oraria picchi -->
+          <!-- Grafico Trend Temporale -->
           <div id="opsTimelineBox" class="ops-timeline-box hidden">
             <div class="ops-timeline-head">
-              <span>Distribuzione temporale (picchi per fascia oraria)</span>
+              <div>
+                <span id="opsTrendTitle">Andamento nel tempo</span>
+                <span id="opsTrendCodePill" class="type-chip hidden" style="margin-left: 8px;"></span>
+              </div>
               <span id="opsTimelineMeta" class="helper-text"></span>
             </div>
-            <div id="opsTimelineBars" class="ops-timeline-bars"></div>
+            <div class="ops-trend-wrap">
+              <svg id="opsTrendSvg" class="ops-trend-svg" viewBox="0 0 800 170" preserveAspectRatio="none" aria-label="Grafico andamento errori"></svg>
+              <div id="opsTrendTooltip" class="ops-trend-tooltip hidden"></div>
+            </div>
+          </div>
+
+          <!-- Barra Switch Show Grouped Events (stile Genesys Cloud UI) -->
+          <div class="ops-view-bar">
+            <label class="ops-switch">
+              <input type="checkbox" id="opsGroupedToggle" />
+              <span class="ops-switch-slider"></span>
+              <span class="ops-switch-label">Show Grouped Events</span>
+            </label>
+            <span class="helper-text">Clicca su un <strong>Event Definition ID</strong> in tabella per visualizzarne il grafico trend</span>
           </div>
 
           <!-- Vista Lista Eventi -->
