@@ -1956,6 +1956,27 @@
     });
     $('opsExportCsvBtn').addEventListener('click', exportCsv);
     $('opsExportJsonBtn').addEventListener('click', exportJson);
+
+    window.addEventListener('mc:open-ops', (e) => {
+      const detail = e.detail || {};
+      if (detail.startMs && detail.endMs) {
+        $('opsPeriodSel').value = 'custom';
+        $('opsCustomPeriod').classList.remove('hidden');
+        $('opsPeriodFrom').value = toLocalInput(new Date(detail.startMs));
+        $('opsPeriodTo').value = toLocalInput(new Date(detail.endMs));
+      }
+      if (detail.entityId !== undefined) {
+        $('opsEntityInput').value = detail.entityId || '';
+      }
+      if (detail.preset) {
+        opsState.activePreset = detail.preset;
+        document.querySelectorAll('#opsPresetBar .ops-preset-btn').forEach((b) => {
+          b.classList.toggle('active', (b.dataset.preset || 'ALL') === detail.preset);
+        });
+      }
+      window.MultiClientApp.switchTab('tab-ops');
+      runSingleClientSearch();
+    });
   }
 
   document.addEventListener('DOMContentLoaded', initOpsTool);
