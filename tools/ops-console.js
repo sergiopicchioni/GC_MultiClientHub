@@ -92,6 +92,13 @@
     return `https://apps.${client.region}/directory/#/admin/operations/events`;
   }
 
+  function eventCatalogUrl(defId) {
+    const id = String(defId || '').trim();
+    if (!id || !id.includes('-')) return CATALOG_BASE_URL;
+    const catSlug = id.split('-')[0].toLowerCase();
+    return `${CATALOG_BASE_URL}${encodeURIComponent(catSlug)}/${encodeURIComponent(id.toLowerCase())}`;
+  }
+
   async function ensureDefinitions(client) {
     if (opsState.definitionsByClient[client.key]) {
       populateCodeSelect(opsState.definitionsByClient[client.key]);
@@ -572,7 +579,7 @@
       </div>
       ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
-        <a class="gc-btn gc-btn-secondary btn-sm" href="${CATALOG_BASE_URL}" target="_blank" rel="noopener noreferrer">Scheda Event Catalog ↗</a>
+        <a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(eventCatalogUrl(meta.defId))}" target="_blank" rel="noopener noreferrer">Scheda Event Catalog ↗</a>
         ${client ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(gcUrl)}" target="_blank" rel="noopener noreferrer">Apri Operational Console su Genesys ↗</a>` : ''}
       </div>
       <div style="margin-bottom: 8px; font-weight: 700; font-size: 13px;">Payload JSON</div>
@@ -623,7 +630,18 @@
         codeBtn.textContent = m.defId || '—';
         codeBtn.title = 'Clicca per filtrare e vedere il grafico trend di questo codice';
         codeBtn.addEventListener('click', () => focusOnEventCode(m.defId));
-        tr.querySelector('.ops-code-cell').appendChild(codeBtn);
+        const codeCell = tr.querySelector('.ops-code-cell');
+        codeCell.appendChild(codeBtn);
+        if (m.defId) {
+          const docLink = document.createElement('a');
+          docLink.className = 'ops-doc-link';
+          docLink.href = eventCatalogUrl(m.defId);
+          docLink.target = '_blank';
+          docLink.rel = 'noopener noreferrer';
+          docLink.title = `Apri documentazione ${m.defId} su Event Catalog`;
+          docLink.textContent = '↗';
+          codeCell.appendChild(docLink);
+        }
 
         const grp = tr.querySelector('.action-group');
         if (m.convId) {
@@ -723,7 +741,18 @@
           $('opsGroupedToggle').checked = false;
           await focusOnEventCode(g.defId);
         });
-        tr.querySelector('.ops-code-cell').appendChild(codeBtn);
+        const codeCell = tr.querySelector('.ops-code-cell');
+        codeCell.appendChild(codeBtn);
+        if (m.defId) {
+          const docLink = document.createElement('a');
+          docLink.className = 'ops-doc-link';
+          docLink.href = eventCatalogUrl(m.defId);
+          docLink.target = '_blank';
+          docLink.rel = 'noopener noreferrer';
+          docLink.title = `Apri documentazione ${m.defId} su Event Catalog`;
+          docLink.textContent = '↗';
+          codeCell.appendChild(docLink);
+        }
 
         const grp = tr.querySelector('.action-group');
         const btnFilter = document.createElement('button');
@@ -738,7 +767,7 @@
 
         const catLink = document.createElement('a');
         catLink.className = 'gc-btn gc-btn-secondary btn-xs';
-        catLink.href = CATALOG_BASE_URL;
+        catLink.href = eventCatalogUrl(g.defId);
         catLink.target = '_blank';
         catLink.rel = 'noopener noreferrer';
         catLink.textContent = 'Catalogo ↗';
