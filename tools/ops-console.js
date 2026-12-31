@@ -501,6 +501,28 @@
     opsState.filtered = filtered;
     renderKpis(filtered);
 
+    if (opsState.lastInterval) {
+      const hasClientNarrowing =
+        cat !== 'ALL' ||
+        entityTerm !== '' ||
+        term !== '' ||
+        opsState.activePreset !== 'ALL' ||
+        codeFilter !== 'ALL';
+
+      const granularity = pickGranularity(opsState.lastInterval);
+      if (hasClientNarrowing || !opsState.lastAggBuckets) {
+        const codeLabel = codeFilter !== 'ALL' ? codeFilter : (opsState.activePreset !== 'ALL' ? opsState.activePreset : 'ALL');
+        renderTrendChart(
+          buildClientTrendBuckets(filtered, granularity),
+          granularity,
+          codeLabel,
+          hasClientNarrowing ? 'filtrato' : 'da eventi caricati'
+        );
+      } else {
+        renderTrendChart(opsState.lastAggBuckets, granularity, 'ALL', 'Aggregates API');
+      }
+    }
+
     if ($('opsGroupedToggle').checked) {
       $('opsTableWrap').classList.add('hidden');
       renderGroupedTable(filtered);
@@ -561,14 +583,7 @@
     const selectedCode = $('opsCodeSel').value;
 
     const aggBuckets = await queryTrendBuckets(client, opsState.lastInterval, serverIds, entityUuid, granularity);
-    if (aggBuckets && aggBuckets.length) {
-      renderTrendChart(aggBuckets, granularity, selectedCode, 'Aggregates API');
-    } else {
-      const clientFiltered = selectedCode !== 'ALL'
-        ? opsState.events.filter((m) => m.defId === selectedCode)
-        : opsState.events;
-      renderTrendChart(buildClientTrendBuckets(clientFiltered, granularity), granularity, selectedCode, 'da eventi caricati');
-    }
+    opsState.lastAggBuckets = (aggBuckets && aggBuckets.length) ? aggBuckets : null;
   }
 
   async function resolveEntityInfo(client, entityId, hint = '') {
@@ -1544,6 +1559,7 @@
 
       opsState.activeClientKey = client.key;
       opsState.lastInterval = interval;
+      opsState.lastAggBuckets = (aggBuckets && aggBuckets.length) ? aggBuckets : null;
       opsState.events = rawEvents.map((ev) => extractEventMeta(ev, defsMap));
       applyCachedEntityNames(client, opsState.events);
 
@@ -1551,13 +1567,6 @@
       $('opsResultSubtitle').textContent = `Cliente: ${client.clientName} (${client.region}) · Finestra: ${$('opsPeriodSel').selectedOptions[0].textContent}`;
       $('opsOpenGenesysLink').href = genesysOpsUrl(client);
       $('opsResultCard').classList.remove('hidden');
-
-      const selectedCode = $('opsCodeSel').value;
-      if (aggBuckets && aggBuckets.length) {
-        renderTrendChart(aggBuckets, granularity, selectedCode, 'Aggregates API');
-      } else {
-        renderTrendChart(buildClientTrendBuckets(opsState.events, granularity), granularity, selectedCode, 'da eventi caricati');
-      }
 
       applyFiltersAndRender();
       setStatus(`Caricati ${opsState.events.length} eventi.`, 'ok');
@@ -1675,6 +1684,15 @@
           openBtn.textContent = 'Apri';
           openBtn.addEventListener('click', () => {
             app.selectClientByKey(client.key);
+            // Reset filtri per mostrare esattamente tutti gli eventi conteggiati dallo scan
+            opsState.activePreset = 'ALL';
+            document.querySelectorAll('#opsPresetBar .ops-preset-btn').forEach((b) => {
+              b.classList.toggle('active', b.dataset.preset === 'ALL');
+            });
+            $('opsCodeSel').value = 'ALL';
+            $('opsCategorySel').value = 'ALL';
+            $('opsEntityInput').value = '';
+            $('opsFilterInput').value = '';
             $('opsPeriodSel').value = '24h';
             $('opsCustomPeriod').classList.add('hidden');
             runSingleClientSearch();
