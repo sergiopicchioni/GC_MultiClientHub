@@ -446,6 +446,7 @@
       $('disconnectClientBtn').classList.add('hidden');
       $('pdClientGuardPill').className = 'gc-pill';
       $('pdClientGuardPill').textContent = 'Richiede connessione cliente';
+      window.dispatchEvent(new CustomEvent('mc:client-changed', { detail: { client: null } }));
       return;
     }
 
@@ -466,6 +467,7 @@
     } else {
       setClientConnectedUI(client, false);
     }
+    window.dispatchEvent(new CustomEvent('mc:client-changed', { detail: { client } }));
   }
 
   function setClientConnectedUI(client, connected) {
@@ -586,6 +588,7 @@
     try {
       res = await fetch(apiUrl, Object.assign({}, options, { headers }));
     } catch (networkErr) {
+      if (networkErr && networkErr.name === 'AbortError') throw networkErr;
       throw new Error(`Errore di rete/CORS verso ${apiUrl}: ${networkErr.message}`);
     }
 
@@ -596,6 +599,7 @@
       try {
         res = await fetch(apiUrl, Object.assign({}, options, { headers }));
       } catch (networkErr) {
+        if (networkErr && networkErr.name === 'AbortError') throw networkErr;
         throw new Error(`Errore di rete/CORS verso ${apiUrl}: ${networkErr.message}`);
       }
     }
@@ -614,6 +618,7 @@
       const err = new Error(msg);
       err.status = res.status;
       err.body = data;
+      err.retryAfter = res.headers.get('Retry-After');
       throw err;
     }
     return data;
@@ -623,9 +628,13 @@
     const p = String(path || '').toLowerCase();
     if (p.includes('/api/v2/conversations/')) return 'conversation:communication:view';
     if (p.includes('/api/v2/analytics/conversations/')) return 'analytics:conversationDetail:view';
+    if (p.includes('/api/v2/analytics/users/details')) return 'analytics:userDetail:view';
     if (p.includes('/api/v2/analytics/ratelimits/')) return 'analytics:rateLimitAggregate:view';
     if (p.includes('/api/v2/audits/')) return 'audits:audit:view';
     if (p.includes('/api/v2/usage/events')) return 'usage:event:view (Operational Console)';
+    if (p.includes('/api/v2/authorization/divisions')) return 'authorization:division:view';
+    if (p.includes('/api/v2/authorization/roles')) return 'authorization:role:view';
+    if (p.includes('/api/v2/billing/reports/billableusage')) return 'billing:subscription:read';
     if (p.includes('/api/v2/routing/queues')) return 'routing:queue:view';
     if (p.includes('/api/v2/users')) return 'directory:user:view';
     return '';

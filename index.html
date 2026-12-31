@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; connect-src 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp https://*.workers.dev; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; worker-src 'self'; connect-src 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp https://*.workers.dev; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud;" />
   <title>Genesys Cloud Multi-Client Hub</title>
   <link type="text/css" rel="stylesheet" href="./shared/gc-theme.css?v=20261230-1" />
   <link type="text/css" rel="stylesheet" href="./style.css?v=20261231-12" />
@@ -198,6 +198,9 @@
         </button>
         <button type="button" class="tab-btn" data-tab="tab-ops" role="tab" aria-selected="false">
           Operational Console
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-licensing" role="tab" aria-selected="false">
+          License Analyzer
         </button>
         <button type="button" class="tab-btn tab-btn-admin" data-tab="tab-admin" role="tab" aria-selected="false">
           Admin Data Table
@@ -756,6 +759,383 @@
         </div>
       </section>
 
+      <!-- TAB 5: License & Access Analyzer -->
+      <section id="tab-licensing" class="tab-panel hidden" role="tabpanel">
+        <!-- Card 1: Configurazione & Estrazione -->
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title">Tool: License &amp; Access Analyzer (Named vs Concurrent vs Hourly)</div>
+              <div class="card-subtitle">Analisi storica presenze e interazioni (Async Jobs) per dimensionare licenze Named, Concurrent (regola 30 min) e Hourly Interacting.</div>
+            </div>
+            <div class="lic-header-pills">
+              <span class="gc-pill hidden" id="licDataAvailPill">Data Lake: —</span>
+              <span class="gc-pill hidden" id="licExcludedPill">Esclusi Non-CX: 0</span>
+            </div>
+          </div>
+
+          <div class="lic-info-banner">
+            <strong>Nota metodologica:</strong> Divisioni, Ruoli e Licenze riflettono lo stato <em>as-is</em> attuale; i dati storici degli Async Job dipendono dalla <code>dataAvailabilityDate</code> del data lake notturno.
+          </div>
+
+          <div class="search-form-grid lic-config-grid">
+            <label class="field">
+              <span>Periodo di analisi</span>
+              <select id="licPeriodSel" class="form-select">
+                <option value="7d">Ultimi 7 giorni</option>
+                <option value="14d">Ultimi 14 giorni</option>
+                <option value="30d" selected>Ultimi 30 giorni</option>
+                <option value="prev_month">Mese solare precedente</option>
+                <option value="60d">Ultimi 60 giorni (2 chunk)</option>
+                <option value="90d">Ultimi 90 giorni (3 chunk)</option>
+                <option value="custom">Intervallo personalizzato</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Fuso Orario Grafici &amp; Heatmap</span>
+              <select id="licTzSel" class="form-select">
+                <option value="local" selected>Locale browser</option>
+                <option value="utc">UTC (GMT+0)</option>
+              </select>
+            </label>
+
+            <div class="field lic-checkbox-field">
+              <span>Perimetro utenti</span>
+              <label class="checkbox-label">
+                <input type="checkbox" id="licOnlyCxChk" checked />
+                <span>Solo utenti CX (CX1–CX4)</span>
+              </label>
+            </div>
+
+            <div class="lic-action-btns">
+              <button type="button" class="gc-btn gc-btn-primary btn-search" id="licRunBtn">Avvia Analisi</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-search hidden" id="licCancelBtn">Annulla</button>
+            </div>
+          </div>
+
+          <div id="licCustomDatesRow" class="search-form-grid hidden" style="grid-template-columns: 1fr 1fr; margin-top: 10px;">
+            <label class="field">
+              <span>Data Da</span>
+              <input type="datetime-local" id="licDateFrom" class="form-input" />
+            </label>
+            <label class="field">
+              <span>Data A</span>
+              <input type="datetime-local" id="licDateTo" class="form-input" />
+            </label>
+          </div>
+
+          <div id="licProgressWrap" class="lic-progress-wrap hidden">
+            <div class="lic-progress-bar">
+              <div id="licProgressFill" class="lic-progress-fill" style="width: 0%;"></div>
+            </div>
+            <span id="licProgressPct" class="mono lic-progress-pct">0%</span>
+          </div>
+
+          <div class="settings-actions" style="margin-top: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <span id="licStatus" class="pd-status">Seleziona un cliente connesso e avvia l'analisi.</span>
+            <span id="licBillableNote" class="gc-pill hidden"></span>
+          </div>
+        </div>
+
+        <!-- Card 2: Filtri Reattivi (Zero API) & Simulazione Zombie -->
+        <div id="licFiltersCard" class="card hidden">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title">Filtri Reattivi &amp; Raggruppamento (Zero API)</div>
+              <div class="card-subtitle">Ogni modifica ricalcola nel Web Worker locale in pochi millisecondi senza nuove chiamate API.</div>
+            </div>
+            <span id="licComputeTimePill" class="gc-pill">—</span>
+          </div>
+
+          <div class="lic-filters-grid">
+            <label class="field">
+              <span>Tier Licenza</span>
+              <select id="licFilterTier" class="form-select">
+                <option value="ALL">Tutti i Tier</option>
+                <option value="CX4">Solo CX4</option>
+                <option value="CX3">Solo CX3</option>
+                <option value="CX2">Solo CX2</option>
+                <option value="CX1">Solo CX1</option>
+                <option value="NON_CX">Solo NON_CX</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Division</span>
+              <select id="licFilterDivision" class="form-select">
+                <option value="ALL">Tutte le Divisioni</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Ruolo <span class="lic-nm-badge" title="Un utente può avere più ruoli">N:M</span></span>
+              <select id="licFilterRole" class="form-select">
+                <option value="ALL">Tutti i Ruoli</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Raggruppa grafico per</span>
+              <select id="licGroupBy" class="form-select">
+                <option value="TOTAL" selected>Totale</option>
+                <option value="TIER">Tier Licenza (CX1–CX4)</option>
+                <option value="DIVISION">Division</option>
+                <option value="ROLE">Ruolo [non stackato]</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Granularità trend</span>
+              <select id="licGranularity" class="form-select">
+                <option value="auto" selected>Auto</option>
+                <option value="300000">5 minuti</option>
+                <option value="900000">15 minuti</option>
+                <option value="3600000">1 ora</option>
+                <option value="86400000">1 giorno</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Arrotondamento Hourly</span>
+              <select id="licRoundingMode" class="form-select">
+                <option value="ceil" selected>Per eccesso (ceil / utente)</option>
+                <option value="exact">Ore esatte (sensibilità)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="lic-zombie-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="licZombieToggle" />
+              <span>Simula taglio sessioni zombie &gt;</span>
+            </label>
+            <input type="number" id="licZombieHours" class="form-input lic-num-input" value="14" min="1" max="72" />
+            <span>ore continue</span>
+            <span id="licZombieInfo" class="lic-muted-note"></span>
+            <span id="licRoleWarningBadge" class="gc-pill gc-pill-warning hidden">Un utente può avere più ruoli: le serie non sono sommabili</span>
+          </div>
+        </div>
+
+        <!-- Card 3: KPI Strip + Grafici ECharts -->
+        <div id="licChartsCard" class="card hidden">
+          <div class="kpi-grid lic-kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Provisionati CX</span>
+              <strong class="kpi-value" id="licKpiProvisioned">0</strong>
+              <span class="kpi-sub" id="licKpiInactiveSub"></span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Named Attivi (% dormienti)</span>
+              <strong class="kpi-value" id="licKpiNamedActive">0</strong>
+              <span class="kpi-sub" id="licKpiDormantSub"></span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Picco Assoluto</span>
+              <strong class="kpi-value" id="licKpiPeakAbs">0</strong>
+              <span class="kpi-sub" id="licKpiPeakAbsSub"></span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Picco Billable (≥30m)</span>
+              <strong class="kpi-value" id="licKpiPeak30m">0</strong>
+              <span class="kpi-sub" id="licKpiPeak30mSub"></span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Concorrenza Effettiva %</span>
+              <strong class="kpi-value" id="licKpiRatio">0%</strong>
+              <span class="kpi-sub" id="licKpiRatioSub"></span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Ore Interacting Totali</span>
+              <strong class="kpi-value" id="licKpiInteracting">0 h</strong>
+              <span class="kpi-sub" id="licKpiInteractingSub"></span>
+            </div>
+          </div>
+
+          <div class="lic-chart-block">
+            <div class="lic-chart-head">
+              <strong>Trend Concorrenza nel Tempo</strong>
+              <span id="licDiversificationNote" class="lic-muted-note"></span>
+            </div>
+            <div id="licTrendChart" class="ops-echarts-box lic-echarts-tall"></div>
+          </div>
+
+          <div class="lic-charts-split">
+            <div class="lic-chart-block">
+              <div class="lic-chart-head">
+                <strong>Load Duration Curve (Soglia 30 min)</strong>
+              </div>
+              <div id="licDurationChart" class="ops-echarts-box"></div>
+            </div>
+            <div class="lic-chart-block">
+              <div class="lic-chart-head">
+                <strong>Heatmap Concorrenza (Giorno × Ora)</strong>
+              </div>
+              <div id="licHeatmapChart" class="ops-echarts-box"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 4: Simulatore Economico (5 Scenari) -->
+        <div id="licEconomicsCard" class="card hidden">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title">Simulatore Economico (5 Scenari a Confronto)</div>
+              <div class="card-subtitle">I prezzi sotto sono stime indicative personalizzabili (salvate in <code>localStorage</code>). <span id="licProjectionBadge" class="gc-pill hidden">Proiezione su 30 gg</span></div>
+            </div>
+            <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="licResetRatesBtn">Ripristina stime di mercato</button>
+          </div>
+
+          <details class="pd-advanced" open>
+            <summary>Rate Card Editabile per Tier (CX1–CX4) &amp; Parametri Contrattuali</summary>
+            <div class="lic-ratecard-wrap">
+              <table class="data-table lic-ratecard-table">
+                <thead>
+                  <tr>
+                    <th>Tier</th>
+                    <th>Named (€/utente/mese)</th>
+                    <th>Concurrent (€/utente/mese)</th>
+                    <th>Hourly Interacting (€/ora)</th>
+                  </tr>
+                </thead>
+                <tbody id="licRateCardTbody"></tbody>
+              </table>
+
+              <div class="lic-econ-params">
+                <label class="field">
+                  <span>Moltiplicatore rapido Concurrent vs Named</span>
+                  <div class="input-with-btn">
+                    <input type="number" id="licConcMultiplier" class="form-input" value="1.45" step="0.05" min="1" max="5" />
+                    <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="licApplyMultiplierBtn">Applica</button>
+                  </div>
+                </label>
+                <label class="field">
+                  <span>Impegno minimo mensile (€/mese)</span>
+                  <input type="number" id="licMinCommit" class="form-input" value="0" min="0" step="50" />
+                </label>
+                <label class="field">
+                  <span>Base calcolo Named</span>
+                  <select id="licNamedBasis" class="form-select">
+                    <option value="provisioned" selected>Su Provisionati (as-is)</option>
+                    <option value="active">Solo su Attivi (post-pulizia dormienti)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <div class="lic-hybrid-controls">
+            <label class="field" style="flex: 1; min-width: 240px;">
+              <span>Soglia Hybrid Concurrent + Hourly (H_max = <strong id="licHMaxVal">40</strong> h/mese)</span>
+              <input type="range" id="licHMaxSlider" min="0" max="120" step="1" value="40" />
+            </label>
+            <button type="button" class="gc-btn gc-btn-primary btn-sm" id="licOptimizeBtn">Trova soglia H_max ottima</button>
+            <span id="licOptimizeInfo" class="lic-muted-note"></span>
+          </div>
+
+          <div class="lic-econ-split">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Scenario</th>
+                    <th>Costo / Mese</th>
+                    <th>Costo / Anno</th>
+                    <th>Delta vs Ottimo</th>
+                    <th>Note operative</th>
+                  </tr>
+                </thead>
+                <tbody id="licScenariosTbody"></tbody>
+              </table>
+            </div>
+            <div class="lic-chart-block">
+              <div id="licCostChart" class="ops-echarts-box"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 5: Tabelle Dettaglio & Export -->
+        <div id="licDetailsCard" class="card hidden">
+          <div class="card-header-row" style="flex-wrap: wrap; gap: 10px;">
+            <div class="lic-subtabs" role="tablist">
+              <button type="button" class="gc-btn gc-btn-primary btn-sm lic-subtab-btn active" data-subtab="agg">Vista Aggregata</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm lic-subtab-btn" data-subtab="users">Vista Per Utente</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm lic-subtab-btn" data-subtab="anomalies">Anomalie (Dormienti &amp; Zombie)</button>
+            </div>
+            <div class="lic-export-btns">
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="licExportSummaryCsv">Esporta CSV Riepilogo</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="licExportUsersCsv">Esporta CSV Utenti</button>
+              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="licExportJson">Esporta JSON</button>
+            </div>
+          </div>
+
+          <!-- Subtab Aggregata -->
+          <div id="licSubtabAgg" class="lic-subtab-pane">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Gruppo</th>
+                    <th>Provisionati</th>
+                    <th>Attivi</th>
+                    <th>Dormienti</th>
+                    <th>Picco Assoluto</th>
+                    <th>Picco Billable (≥30m)</th>
+                    <th>Ore Interacting</th>
+                  </tr>
+                </thead>
+                <tbody id="licAggTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Subtab Utenti -->
+          <div id="licSubtabUsers" class="lic-subtab-pane hidden">
+            <div class="lic-users-toolbar">
+              <input type="text" id="licUserSearch" class="form-input" placeholder="Cerca nome, email, division o ruolo..." style="max-width: 340px;" />
+              <span id="licUserCountNote" class="lic-muted-note"></span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table" id="licUsersTable">
+                <thead>
+                  <tr>
+                    <th data-sort="name" class="lic-sortable">Utente</th>
+                    <th data-sort="tier" class="lic-sortable">Tier</th>
+                    <th data-sort="divisionName" class="lic-sortable">Division</th>
+                    <th>Ruoli</th>
+                    <th data-sort="state" class="lic-sortable">Stato</th>
+                    <th data-sort="activeDays" class="lic-sortable">Giorni Attivi</th>
+                    <th data-sort="onlineHours" class="lic-sortable">Ore Online</th>
+                    <th data-sort="maxSessionHours" class="lic-sortable">Max Sessione</th>
+                    <th data-sort="interactingHoursBilled" class="lic-sortable">Ore Interacting</th>
+                    <th data-sort="recommendation" class="lic-sortable">Classificazione Ottima</th>
+                  </tr>
+                </thead>
+                <tbody id="licUsersTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Subtab Anomalie -->
+          <div id="licSubtabAnomalies" class="lic-subtab-pane hidden">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Utente</th>
+                    <th>Tier</th>
+                    <th>Division</th>
+                    <th>Tipo Anomalia</th>
+                    <th>Dettaglio</th>
+                  </tr>
+                </thead>
+                <tbody id="licAnomaliesTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 4: Admin Data Table -->
       <section id="tab-admin" class="tab-panel hidden" role="tabpanel">
         <div class="card">
@@ -887,6 +1267,10 @@
                     <td><strong>Operational Console</strong></td>
                     <td class="mono">usage:event:view, analytics:rateLimitAggregate:view (per eventi LIMIT-*)</td>
                   </tr>
+                  <tr>
+                    <td><strong>License &amp; Access Analyzer</strong></td>
+                    <td class="mono">analytics:userDetail:view, directory:user:view, authorization:division:view, authorization:role:view, (opz.) billing:subscription:read</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -912,5 +1296,6 @@
   <script src="./tools/participant-data.js?v=20261230-1"></script>
   <script src="./tools/audit-explorer.js?v=20261231-18"></script>
   <script src="./tools/ops-console.js?v=20261231-21"></script>
+  <script src="./tools/license-analyzer.js?v=20261231-1"></script>
 </body>
 </html>
