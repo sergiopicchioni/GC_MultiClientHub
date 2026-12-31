@@ -3,6 +3,7 @@
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const CATALOG_BASE_URL = 'https://developer.genesys.cloud/platform/operational-event-catalog/';
+  const ORG_LIMITS_DOC_URL = 'https://developer.genesys.cloud/organization/organization/limits';
 
   const PRESET_PREFIXES = {
     ALL: [],
@@ -565,9 +566,95 @@
     }
   }
 
+  function isLimitEvent(meta) {
+    const id = String((meta && meta.defId) || '').toUpperCase();
+    const cat = String((meta && meta.category) || '').toUpperCase();
+    return id.startsWith('LIMIT') || cat.startsWith('LIMIT');
+  }
+
+  async function openRateLimitsModal(meta) {
+    const client = window.MultiClientApp.getActiveClient();
+    if (!client) return;
+
+    const interval = opsState.lastInterval || (() => {
+      const now = Date.now();
+      return `${new Date(now - 24 * 3600000).toISOString()}/${new Date(now).toISOString()}`;
+    })();
+
+    $('detailModalTitle').textContent = `Rate Limits Aggregates · ${meta.entityName || meta.defId || 'LIMIT'}`;
+    $('detailModalBody').innerHTML = `
+      <div class="alert alert-info" style="margin-bottom: 12px;">
+        <span>
+          <strong>Nota Genesys Cloud:</strong> <code>POST /api/v2/analytics/ratelimits/aggregates/query</code> è popolato solo quando viene raggiunta la soglia di alert configurata o il <strong>90%</strong> del limite massimo.
+          Controlla il limite <code>${escapeHtml(meta.entityName || 'entityName')}</code> su <a href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a>.
+        </span>
+      </div>
+      <div id="rlModalContent" class="helper-text">Interrogazione Rate Limits Aggregates in corso...</div>
+    `;
+    $('detailModal').classList.remove('hidden');
+
+    const box = $('rlModalContent');
+    try {
+      const baseBody = { interval };
+      let data;
+      try {
+        data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...baseBody,
+            groupBy: ['limitId', 'entityId'],
+            metrics: ['oLimitCount', 'nLimitMax']
+          })
+        });
+      } catch (err) {
+        if (err.status === 400) {
+          data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
+            method: 'POST',
+            body: JSON.stringify(baseBody)
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      const results = data.results || [];
+      if (!results.length) {
+        box.innerHTML = `
+          <div class="empty-state" style="margin-bottom:12px;">
+            Nessun dato restituito da <code>/api/v2/analytics/ratelimits/aggregates/query</code> nell'intervallo (nessun limite al ≥90% / soglia alert, oppure evento isolato).
+          </div>
+          <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+        `;
+        return;
+      }
+
+      const rowsHtml = results.map((r) => {
+        const grp = JSON.stringify(r.group || {});
+        const metrics = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => `${m.metric}: ${JSON.stringify(m.stats || {})}`)).join(' · ');
+        return `<tr><td class="mono">${escapeHtml(grp)}</td><td>${escapeHtml(metrics || '—')}</td></tr>`;
+      }).join('');
+
+      box.innerHTML = `
+        <div class="table-wrap" style="margin-bottom: 12px;">
+          <table class="audit-table">
+            <thead><tr><th>Group (limitId / entityId)</th><th>Metriche</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <details class="pd-raw">
+          <summary>Payload JSON completo</summary>
+          <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+        </details>
+      `;
+    } catch (err) {
+      box.innerHTML = `<div class="alert alert-error"><span>${escapeHtml(err.message)}</span></div>`;
+    }
+  }
+
   function openEventDetail(meta) {
     const client = window.MultiClientApp.getActiveClient();
     const gcUrl = genesysOpsUrl(client);
+    const limitEvt = isLimitEvent(meta);
     $('detailModalTitle').textContent = `Operational Event · ${meta.defId || meta.title}`;
     $('detailModalBody').innerHTML = `
       <div class="detail-kv-grid">
@@ -578,13 +665,23 @@
         <div class="detail-kv"><span>Conversation ID</span><div class="mono">${escapeHtml(meta.convId || '—')}</div></div>
       </div>
       ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
-      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+      ${limitEvt ? `<div class="alert alert-warning" style="margin-bottom: 12px;"><span><strong>Suggerimento LIMIT:</strong> cerca il nome limite <code>${escapeHtml(meta.entityName || 'entityName')}</code> nella documentazione <a href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a> e verifica con Rate Limits Aggregates se l'evento è legato a un singolo <code>entityId</code> o è un picco isolato.</span></div>` : ''}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;" id="detailModalActions">
         <a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(eventCatalogUrl(meta.defId))}" target="_blank" rel="noopener noreferrer">Scheda Event Catalog ↗</a>
+        ${limitEvt ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a>` : ''}
         ${client ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(gcUrl)}" target="_blank" rel="noopener noreferrer">Apri Operational Console su Genesys ↗</a>` : ''}
       </div>
       <div style="margin-bottom: 8px; font-weight: 700; font-size: 13px;">Payload JSON</div>
       <pre class="json-pre">${escapeHtml(JSON.stringify(meta.raw, null, 2))}</pre>
     `;
+    if (limitEvt) {
+      const rlBtn = document.createElement('button');
+      rlBtn.type = 'button';
+      rlBtn.className = 'gc-btn gc-btn-primary btn-sm';
+      rlBtn.textContent = 'Query Rate Limits Aggregates';
+      rlBtn.addEventListener('click', () => openRateLimitsModal(meta));
+      $('detailModalActions').prepend(rlBtn);
+    }
     $('detailModal').classList.remove('hidden');
   }
 
@@ -663,6 +760,15 @@
             window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: m.entityId } }));
           });
           grp.appendChild(btnAudit);
+        }
+
+        if (isLimitEvent(m)) {
+          const btnRl = document.createElement('button');
+          btnRl.type = 'button';
+          btnRl.className = 'gc-btn gc-btn-secondary btn-xs';
+          btnRl.textContent = 'Rate Limits';
+          btnRl.addEventListener('click', () => openRateLimitsModal(m));
+          grp.appendChild(btnRl);
         }
 
         const btnDet = document.createElement('button');

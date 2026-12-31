@@ -623,6 +623,7 @@
     const p = String(path || '').toLowerCase();
     if (p.includes('/api/v2/conversations/')) return 'conversation:communication:view';
     if (p.includes('/api/v2/analytics/conversations/')) return 'analytics:conversationDetail:view';
+    if (p.includes('/api/v2/analytics/ratelimits/')) return 'analytics:rateLimitAggregate:view';
     if (p.includes('/api/v2/audits/')) return 'audits:audit:view';
     if (p.includes('/api/v2/usage/events')) return 'usage:event:view (Operational Console)';
     if (p.includes('/api/v2/routing/queues')) return 'routing:queue:view';
