@@ -1461,38 +1461,15 @@
         codeBtn.addEventListener('click', () => focusOnEventCode(m.defId));
         const codeCell = tr.querySelector('.ops-code-cell');
         codeCell.appendChild(codeBtn);
-        if (m.defId) {
+        if (g.defId && g.defId !== 'N/D') {
           const docLink = document.createElement('a');
           docLink.className = 'ops-doc-link';
-          docLink.href = eventCatalogUrl(m.defId);
+          docLink.href = eventCatalogUrl(g.defId);
           docLink.target = '_blank';
           docLink.rel = 'noopener noreferrer';
-          docLink.title = `Apri documentazione ${m.defId} su Event Catalog`;
+          docLink.title = `Apri documentazione ${g.defId} su Event Catalog`;
           docLink.textContent = '↗';
           codeCell.appendChild(docLink);
-        }
-
-        if (!m.resolvedEntity && m.entityId && (!m.entityName || isLimitEvent(m))) {
-          const resBtn = document.createElement('button');
-          resBtn.type = 'button';
-          resBtn.className = 'gc-btn gc-btn-secondary btn-xs';
-          resBtn.style.marginTop = '4px';
-          resBtn.textContent = 'Risolvi ID';
-          resBtn.addEventListener('click', () => resolveSingleRowEntity(window.MultiClientApp.getActiveClient(), m, resBtn));
-          tr.querySelector('.ops-ent-cell').appendChild(resBtn);
-        } else if (m.resolvedEntity && m.entityId) {
-          const activeClient = window.MultiClientApp.getActiveClient();
-          const cache = activeClient && opsState.entityCacheByClient[activeClient.key];
-          const cachedInfo = cache && cache.get(m.entityId);
-          if (cachedInfo && cachedInfo.raw) {
-            const cardBtn = document.createElement('button');
-            cardBtn.type = 'button';
-            cardBtn.className = 'gc-btn gc-btn-secondary btn-xs';
-            cardBtn.style.marginTop = '4px';
-            cardBtn.textContent = 'Scheda Entità';
-            cardBtn.addEventListener('click', () => openEntityCardModal(activeClient, m.entityId, cachedInfo));
-            tr.querySelector('.ops-ent-cell').appendChild(cardBtn);
-          }
         }
 
         const grp = tr.querySelector('.action-group');
@@ -1624,38 +1601,15 @@
         });
         const codeCell = tr.querySelector('.ops-code-cell');
         codeCell.appendChild(codeBtn);
-        if (m.defId) {
+        if (g.defId && g.defId !== 'N/D') {
           const docLink = document.createElement('a');
           docLink.className = 'ops-doc-link';
-          docLink.href = eventCatalogUrl(m.defId);
+          docLink.href = eventCatalogUrl(g.defId);
           docLink.target = '_blank';
           docLink.rel = 'noopener noreferrer';
-          docLink.title = `Apri documentazione ${m.defId} su Event Catalog`;
+          docLink.title = `Apri documentazione ${g.defId} su Event Catalog`;
           docLink.textContent = '↗';
           codeCell.appendChild(docLink);
-        }
-
-        if (!m.resolvedEntity && m.entityId && (!m.entityName || isLimitEvent(m))) {
-          const resBtn = document.createElement('button');
-          resBtn.type = 'button';
-          resBtn.className = 'gc-btn gc-btn-secondary btn-xs';
-          resBtn.style.marginTop = '4px';
-          resBtn.textContent = 'Risolvi ID';
-          resBtn.addEventListener('click', () => resolveSingleRowEntity(window.MultiClientApp.getActiveClient(), m, resBtn));
-          tr.querySelector('.ops-ent-cell').appendChild(resBtn);
-        } else if (m.resolvedEntity && m.entityId) {
-          const activeClient = window.MultiClientApp.getActiveClient();
-          const cache = activeClient && opsState.entityCacheByClient[activeClient.key];
-          const cachedInfo = cache && cache.get(m.entityId);
-          if (cachedInfo && cachedInfo.raw) {
-            const cardBtn = document.createElement('button');
-            cardBtn.type = 'button';
-            cardBtn.className = 'gc-btn gc-btn-secondary btn-xs';
-            cardBtn.style.marginTop = '4px';
-            cardBtn.textContent = 'Scheda Entità';
-            cardBtn.addEventListener('click', () => openEntityCardModal(activeClient, m.entityId, cachedInfo));
-            tr.querySelector('.ops-ent-cell').appendChild(cardBtn);
-          }
         }
 
         const grp = tr.querySelector('.action-group');
