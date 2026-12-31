@@ -2,7 +2,14 @@
   'use strict';
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const UUID_EXTRACT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const POLL_TIMEOUT_MS = 180000;
+
+  function extractConversationGuid(raw) {
+    const s = String(raw || '').trim();
+    const m = s.match(UUID_EXTRACT_RE);
+    return m ? m[0] : s;
+  }
 
   const PURPOSES = {
     customer: 'Cliente',
@@ -28,12 +35,60 @@
     userMap: {},
     queueMap: {},
     wrapupMap: {},
+    skillMap: {},
+    skillCacheByClient: {},
     baseline: null,
     diffTarget: null,
     journeyView: 'step',
+    ganttScaleMode: 'auto',
     selectedParticipantId: null,
     overwriteMap: {}
   };
+
+  function extractSkillIds(rawVal) {
+    if (rawVal == null) return [];
+    const matches = String(rawVal).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi);
+    return matches ? Array.from(new Set(matches.map((x) => x.toLowerCase()))) : [];
+  }
+
+  async function resolveSkillNames(client, ids = []) {
+    if (!client) return {};
+    if (!pdState.skillCacheByClient[client.key]) pdState.skillCacheByClient[client.key] = {};
+    const cache = pdState.skillCacheByClient[client.key];
+    const missing = Array.from(new Set(ids.filter((id) => id && UUID_RE.test(id) && !cache[id.toLowerCase()])));
+
+    await Promise.all(missing.map(async (id) => {
+      try {
+        const sk = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/skills/${encodeURIComponent(id)}`);
+        if (sk && sk.id) cache[sk.id.toLowerCase()] = sk;
+      } catch {}
+    }));
+    return cache;
+  }
+
+  function collectConversationSkillIds(conv) {
+    const ids = [];
+    (conv.participants || []).forEach((p) => {
+      const attrs = p.attributes || {};
+      Object.keys(attrs).forEach((k) => {
+        if (k.toLowerCase() === 'ivr.skills') {
+          extractSkillIds(attrs[k]).forEach((id) => {
+            if (!ids.includes(id)) ids.push(id);
+          });
+        }
+      });
+    });
+    return ids;
+  }
+
+  function formatResolvedSkills(rawVal) {
+    const ids = extractSkillIds(rawVal);
+    if (!ids.length) return [];
+    return ids.map((id) => {
+      const sk = pdState.skillMap[id];
+      return sk && sk.name ? { id, name: sk.name } : { id, name: '' };
+    });
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -344,7 +399,10 @@
       return;
     }
 
-    const convId = $('pdConvId').value.trim();
+    const convId = extractConversationGuid($('pdConvId').value);
+    if (convId && convId !== $('pdConvId').value.trim()) {
+      $('pdConvId').value = convId;
+    }
     if (!UUID_RE.test(convId)) {
       setStatus('Conversation ID non valido (atteso UUID).', 'err');
       return;
@@ -439,7 +497,7 @@
 
       pdState.conversation = conv;
       pdState.source = source;
-      setStatus('Risoluzione nomi code, utenti e wrap-up...', 'busy');
+      setStatus('Risoluzione nomi code, utenti, wrap-up e skill...', 'busy');
       const uIds = [];
       const qIds = [];
       const wIds = [];
@@ -450,14 +508,17 @@
           if (seg.wrapUpCode && !seg.wrapUpName && UUID_RE.test(seg.wrapUpCode)) wIds.push(seg.wrapUpCode);
         }));
       });
-      const [uMap, qMap, wMap] = await Promise.all([
+      const sIds = collectConversationSkillIds(conv);
+      const [uMap, qMap, wMap, sMap] = await Promise.all([
         app.resolveUserNames(client, uIds),
         app.resolveQueueNames(client, qIds),
-        app.resolveWrapupNames(client, wIds)
+        app.resolveWrapupNames(client, wIds),
+        resolveSkillNames(client, sIds)
       ]);
       pdState.userMap = uMap || {};
       pdState.queueMap = qMap || {};
       pdState.wrapupMap = wMap || {};
+      pdState.skillMap = sMap || {};
 
       setStatus(`Conversazione trovata (${source}).`, 'ok');
       renderResult();
@@ -509,23 +570,47 @@
     return frag;
   }
 
-  function valueNode(v, term) {
+  function valueNode(v, term, keyName) {
     const s = v == null ? '' : String(v);
     const t = s.trim();
+    let mainNode;
     if (t && (t[0] === '{' || t[0] === '[')) {
       try {
         const pretty = JSON.stringify(JSON.parse(t), null, 2);
         const pre = el('pre');
         pre.appendChild(highlight(pretty, term));
-        return pre;
+        mainNode = pre;
       } catch {}
     }
-    return highlight(s, term);
+    if (!mainNode) mainNode = highlight(s, term);
+
+    if (keyName && String(keyName).toLowerCase() === 'ivr.skills') {
+      const resolved = formatResolvedSkills(s).filter((x) => x.name);
+      if (resolved.length) {
+        const wrap = el('div');
+        wrap.appendChild(mainNode);
+        const badgeBox = el('div', { class: 'pd-skill-resolved' });
+        resolved.forEach((sk, idx) => {
+          if (idx > 0) badgeBox.appendChild(document.createTextNode(', '));
+          const pill = el('span', { class: 'pd-skill-chip', title: sk.id });
+          pill.appendChild(highlight(sk.name, term));
+          badgeBox.appendChild(pill);
+        });
+        wrap.appendChild(badgeBox);
+        return wrap;
+      }
+    }
+    return mainNode;
   }
 
   function matches(k, v, term) {
     if (!term) return true;
-    return String(k).toLowerCase().includes(term) || String(v == null ? '' : v).toLowerCase().includes(term);
+    const keyStr = String(k).toLowerCase();
+    if (keyStr.includes(term) || String(v == null ? '' : v).toLowerCase().includes(term)) return true;
+    if (keyStr === 'ivr.skills') {
+      return formatResolvedSkills(v).some((sk) => sk.name && sk.name.toLowerCase().includes(term));
+    }
+    return false;
   }
 
   function participantRange(p) {
@@ -541,6 +626,19 @@
   function openAuditGuid(guid) {
     if (!guid) return;
     window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid } }));
+  }
+
+  function openAuditFlowByName(flowName) {
+    if (!flowName) return;
+    window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { query: flowName, typeId: 'Flow' } }));
+  }
+
+  function shortWrapupLabel(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^ININ-SYSTEM-/i.test(s)) return s.replace(/^ININ-SYSTEM-/i, 'SYS:');
+    if (/^ININ-/i.test(s)) return s.replace(/^ININ-/i, '');
+    return s;
   }
 
   function appendSessionMeta(meta, p) {
@@ -923,7 +1021,7 @@
           const kt = el('td', { class: 'key' });
           kt.appendChild(highlight(k, term));
           const vt = el('td', { class: 'val' });
-          vt.appendChild(valueNode(v, term));
+          vt.appendChild(valueNode(v, term, k));
           tbody.appendChild(el('tr', null, [kt, vt]));
         });
         card.appendChild(el('table', { class: 'pd-attr-table' }, [
@@ -947,7 +1045,7 @@
           const kt = el('td', { class: 'key' });
           kt.appendChild(highlight(r.key, term));
           const vt = el('td', { class: 'val' });
-          vt.appendChild(valueNode(r.value, term));
+          vt.appendChild(valueNode(r.value, term, r.key));
           tbody.appendChild(el('tr', null, [wt, kt, vt]));
         });
         box.appendChild(el('table', { class: 'pd-attr-table' }, [
@@ -966,6 +1064,7 @@
     const conv = pdState.conversation;
     const client = window.MultiClientApp.getActiveClient();
     pdState.selectedParticipantId = null;
+    pdState.ganttScaleMode = 'auto';
     pdState.overwriteMap = computeOverwrites(conv);
 
     $('pdSourceLabel').textContent = `Fonte: ${pdState.source} · Cliente: ${client ? client.clientName : '—'}`;
@@ -1043,21 +1142,46 @@
   function collectSegmentsForParticipant(p) {
     const segs = [];
     const totals = { alert: 0, interact: 0, hold: 0, wrapup: 0 };
+    const isCustomer = p.purpose === 'customer';
+    let maxNonWrapupEndMs = NaN;
+    let maxWrapupEndMs = NaN;
+
     (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
       const st = seg.segmentStart ? new Date(seg.segmentStart).getTime() : NaN;
       const en = seg.segmentEnd ? new Date(seg.segmentEnd).getTime() : NaN;
-      const type = String(seg.segmentType || '').toLowerCase();
-      if (!isNaN(st) && !isNaN(en) && en >= st) {
-        const dur = en - st;
+      let type = String(seg.segmentType || '').toLowerCase();
+      const dur = (!isNaN(st) && !isNaN(en)) ? (en - st) : NaN;
+
+      // Scarta segmenti system/ivr/acd a durata 0ms (evita falsi Alert)
+      if (['system', 'ivr', 'acd'].includes(type) && (isNaN(dur) || dur <= 0)) {
+        return;
+      }
+
+      if (isCustomer && ['alert', 'ivr', 'acd', 'system'].includes(type)) {
+        type = 'interact';
+      }
+
+      if (!isNaN(dur) && dur > 0) {
         if (type === 'alert') totals.alert += dur;
         else if (type === 'interact') totals.interact += dur;
         else if (type === 'hold') totals.hold += dur;
         else if (type === 'wrapup') totals.wrapup += dur;
+
+        if (type === 'wrapup') {
+          if (isNaN(maxWrapupEndMs) || en > maxWrapupEndMs) maxWrapupEndMs = en;
+        } else {
+          if (isNaN(maxNonWrapupEndMs) || en > maxNonWrapupEndMs) maxNonWrapupEndMs = en;
+        }
       }
+
+      const mapped = ['alert', 'interact', 'hold', 'wrapup', 'ivr', 'acd'].includes(type)
+        ? type
+        : (type === 'workflow' ? 'ivr' : 'other');
       segs.push({
-        type: ['alert', 'interact', 'hold', 'wrapup', 'ivr', 'workflow', 'acd'].includes(type) ? type : 'other',
+        type: mapped,
         startMs: st,
-        endMs: en
+        endMs: en,
+        durMs: dur
       });
     }));
 
@@ -1067,7 +1191,7 @@
     if (totals.hold > 0) breakdownParts.push(`Hold ${fmtDuration(totals.hold)}`);
     if (totals.wrapup > 0) breakdownParts.push(`ACW ${fmtDuration(totals.wrapup)}`);
 
-    return { segs, breakdown: breakdownParts.join(' · ') };
+    return { segs, breakdown: breakdownParts.join(' · '), maxNonWrapupEndMs, maxWrapupEndMs };
   }
 
   function toggleParticipantFilter(pid) {
@@ -1131,8 +1255,8 @@
       if (p.purpose === 'acd' && queueName) label = queueName;
       else if ((p.purpose === 'ivr' || p.purpose === 'workflow' || p.purpose === 'bot') && flowName) label = flowName;
 
-      const pid = p.participantId || String(idx + 1);
-      const { segs, breakdown } = collectSegmentsForParticipant(p);
+      const pid = p.participantId || `idx-${idx + 1}`;
+      const { segs, breakdown, maxNonWrapupEndMs, maxWrapupEndMs } = collectSegmentsForParticipant(p);
 
       return {
         p,
@@ -1151,9 +1275,12 @@
         overwrites: pdState.overwriteMap[pid] || [],
         queueId,
         flowId,
+        flowName,
         flowType,
         segs,
-        breakdown
+        breakdown,
+        maxNonWrapupEndMs,
+        maxWrapupEndMs
       };
     });
 
@@ -1185,8 +1312,77 @@
     headRow.appendChild(toggleWrap);
     strip.appendChild(headRow);
 
+    // Header globale condiviso tra Vista Step e Vista Gantt
+    const cSel = customerItem && pdState.selectedParticipantId === customerItem.pid;
+    const cStrip = el('div', { class: `pd-customer-strip${cSel ? ' is-selected' : ''}` });
+    if (customerItem) {
+      cStrip.appendChild(el('span', { class: 'pd-role-pill customer', text: 'Cliente' }));
+      cStrip.appendChild(el('strong', { text: customerItem.label }));
+    }
+    const startClock = fmtAbsTime(callStartMs).slice(0, 8);
+    const endClock = fmtAbsTime(callEndMs).slice(0, 8);
+    cStrip.appendChild(el('span', { text: `${startClock} → ${endClock}` }));
+    cStrip.appendChild(el('span', { text: `· Durata: ${fmtDuration(totalDurMs)}` }));
+    if (customerItem && customerItem.disconnect) {
+      cStrip.appendChild(el('span', null, [
+        '· Chiusura: ',
+        el('span', { class: `pd-jbadge ${disconnectTier(customerItem.disconnect)}`, text: customerItem.disconnect })
+      ]));
+    }
+    if (customerItem && customerItem.attrCount > 0) {
+      const cAttrBtn = el('button', {
+        type: 'button',
+        class: 'pd-jbadge attr is-clickable',
+        title: 'Filtra i Participant Data del Cliente',
+        text: `${customerItem.attrCount} attr`
+      });
+      cAttrBtn.addEventListener('click', () => toggleParticipantFilter(customerItem.pid));
+      cStrip.appendChild(cAttrBtn);
+    }
+    if (customerItem && customerItem.overwrites.length) {
+      cStrip.appendChild(el('span', {
+        class: 'pd-jbadge overwrite',
+        title: `Chiavi sovrascritte: ${customerItem.overwrites.join(', ')}`,
+        text: `⚠ ${customerItem.overwrites.length} overwrite`
+      }));
+    }
+
+    const headerRight = el('div', { class: 'pd-customer-actions' });
+    if (pdState.selectedParticipantId) {
+      const selItem = enriched.find((x) => x.pid === pdState.selectedParticipantId);
+      const clearBtn = el('button', { type: 'button', title: 'Rimuovi filtro partecipante', text: '×' });
+      clearBtn.addEventListener('click', () => toggleParticipantFilter(pdState.selectedParticipantId));
+      headerRight.appendChild(el('span', { class: 'pd-filter-pill', style: 'margin:0;padding:2px 9px;' }, [
+        el('span', { text: `Filtro: ${selItem ? selItem.label : pdState.selectedParticipantId}` }),
+        clearBtn
+      ]));
+    }
+    const opsQuickBtn = el('button', {
+      type: 'button',
+      class: 'pd-jbadge audit',
+      title: 'Apri Operational Console su [inizio - 5m, fine + 5m]',
+      text: 'Ops (±5m) ↗'
+    });
+    opsQuickBtn.addEventListener('click', openOpsForConversation);
+    headerRight.appendChild(opsQuickBtn);
+    cStrip.appendChild(headerRight);
+    strip.appendChild(cStrip);
+
     if (pdState.journeyView === 'gantt') {
-      // VISTA GANTT
+      // VISTA GANTT: Calcolo Focus Chiamata vs Completa
+      let nonWrapupEndMs = (customerItem && !isNaN(customerItem.endMs)) ? customerItem.endMs : callStartMs;
+      enriched.forEach((item) => {
+        if (!isNaN(item.maxNonWrapupEndMs) && item.maxNonWrapupEndMs > nonWrapupEndMs) {
+          nonWrapupEndMs = item.maxNonWrapupEndMs;
+        }
+      });
+      if (nonWrapupEndMs <= callStartMs) nonWrapupEndMs = callEndMs;
+
+      const hasLongAcw = (callEndMs - nonWrapupEndMs) > (0.4 * totalDurMs);
+      const effectiveMode = pdState.ganttScaleMode === 'auto' ? (hasLongAcw ? 'focus' : 'full') : pdState.ganttScaleMode;
+      const scaleEndMs = effectiveMode === 'focus' ? Math.max(callStartMs + 1000, nonWrapupEndMs) : callEndMs;
+      const scaleDurMs = scaleEndMs - callStartMs;
+
       const ganttItems = customerItem ? [customerItem, ...stepItems] : stepItems;
       const ganttWrap = el('div', { class: 'pd-gantt-wrap' });
 
@@ -1194,19 +1390,25 @@
         el('div', { class: 'pd-gantt-scale-spacer', text: 'Partecipante' }),
         el('div', { class: 'pd-gantt-scale-ticks' }, [
           el('span', { text: '0:00' }),
-          el('span', { text: fmtDuration(totalDurMs * 0.25) }),
-          el('span', { text: fmtDuration(totalDurMs * 0.5) }),
-          el('span', { text: fmtDuration(totalDurMs * 0.75) }),
-          el('span', { text: fmtDuration(totalDurMs) })
-        ])
+          el('span', { text: fmtDuration(scaleDurMs * 0.25) }),
+          el('span', { text: fmtDuration(scaleDurMs * 0.5) }),
+          el('span', { text: fmtDuration(scaleDurMs * 0.75) }),
+          el('span', { text: fmtDuration(scaleDurMs) })
+        ]),
+        el('div', { class: 'pd-gantt-scale-right', text: 'Durata / Attr' })
       ]);
       ganttWrap.appendChild(scale);
 
+      const custEndPct = (customerItem && !isNaN(customerItem.endMs) && customerItem.endMs < scaleEndMs && customerItem.endMs > callStartMs)
+        ? ((customerItem.endMs - callStartMs) / scaleDurMs) * 100
+        : null;
+
       ganttItems.forEach((st) => {
         const sMs = isNaN(st.startMs) ? callStartMs : Math.max(callStartMs, st.startMs);
-        const eMs = isNaN(st.endMs) ? callEndMs : Math.min(callEndMs, Math.max(sMs, st.endMs));
-        const leftPct = ((sMs - callStartMs) / totalDurMs) * 100;
-        const widthPct = Math.max(1.2, ((eMs - sMs) / totalDurMs) * 100);
+        const rawEndMs = isNaN(st.endMs) ? callEndMs : Math.max(sMs, st.endMs);
+        const clampedEndMs = Math.min(scaleEndMs, rawEndMs);
+        const leftPct = Math.min(99, ((sMs - callStartMs) / scaleDurMs) * 100);
+        const widthPct = Math.max(0.8, ((clampedEndMs - sMs) / scaleDurMs) * 100);
 
         const tipLines = [
           `${purposeLabel(st.purpose)}: ${st.label}`,
@@ -1215,9 +1417,10 @@
         ];
         if (st.breakdown) tipLines.push(st.breakdown);
 
-        const isSel = pdState.selectedParticipantId === st.pid;
+        const isSel = Boolean(pdState.selectedParticipantId && pdState.selectedParticipantId === st.pid);
         const row = el('div', {
           class: `pd-gantt-row${isSel ? ' is-selected' : ''}`,
+          tabindex: '0',
           title: tipLines.join('\n')
         });
 
@@ -1226,29 +1429,59 @@
           el('span', { class: 'pd-gantt-label-text', text: st.label })
         ]);
 
+        const track = el('div', { class: 'pd-gantt-track' });
+        [0, 25, 50, 75, 100].forEach((pct) => {
+          const gl = el('div', { class: 'pd-gantt-gridline' });
+          gl.style.left = `${pct}%`;
+          track.appendChild(gl);
+        });
+        if (custEndPct !== null) {
+          const marker = el('div', { class: 'pd-gantt-end-marker', title: `Fine Cliente: ${fmtAbsTime(customerItem.endMs)}` });
+          marker.style.left = `${custEndPct.toFixed(2)}%`;
+          track.appendChild(marker);
+        }
+
         const bar = el('div', { class: 'pd-gantt-bar' });
         bar.style.left = `${leftPct.toFixed(2)}%`;
-        bar.style.width = `${widthPct.toFixed(2)}%`;
+        bar.style.width = `${Math.min(100 - leftPct, widthPct).toFixed(2)}%`;
 
-        const validSegs = st.segs.filter((sg) => !isNaN(sg.startMs) && !isNaN(sg.endMs) && sg.endMs > sg.startMs);
-        const barDur = Math.max(1, eMs - sMs);
+        const validSegs = st.segs.filter((sg) => !isNaN(sg.startMs) && !isNaN(sg.endMs) && sg.endMs > sg.startMs && sg.startMs < scaleEndMs);
+        const barDur = Math.max(1, clampedEndMs - sMs);
         if (validSegs.length) {
           validSegs.forEach((sg) => {
-            const segPct = Math.max(2, ((sg.endMs - sg.startMs) / barDur) * 100);
-            const segEl = el('div', { class: `pd-gantt-seg ${sg.type}` });
+            const segEnd = Math.min(scaleEndMs, sg.endMs);
+            const segStart = Math.max(sMs, sg.startMs);
+            if (segEnd <= segStart) return;
+            const segPct = ((segEnd - segStart) / barDur) * 100;
+            const segEl = el('div', { class: `gantt-seg gantt-seg--${sg.type}` });
             segEl.style.width = `${segPct.toFixed(2)}%`;
             bar.appendChild(segEl);
           });
         } else {
-          const fallbackType = ['ivr', 'workflow', 'acd'].includes(st.purpose) ? st.purpose : 'interact';
-          const segEl = el('div', { class: `pd-gantt-seg ${fallbackType}` });
+          const fallbackType = ['ivr', 'workflow', 'bot'].includes(st.purpose) ? 'ivr' : (st.purpose === 'acd' ? 'acd' : 'interact');
+          const segEl = el('div', { class: `gantt-seg gantt-seg--${fallbackType}` });
           segEl.style.width = '100%';
           bar.appendChild(segEl);
         }
+        track.appendChild(bar);
 
-        const track = el('div', { class: 'pd-gantt-track' }, [bar]);
+        if (effectiveMode === 'focus' && rawEndMs > scaleEndMs) {
+          const overflowMs = rawEndMs - scaleEndMs;
+          track.appendChild(el('span', {
+            class: 'pd-gantt-trunc',
+            title: `ACW prosegue oltre la fine chiamata per ${fmtDuration(overflowMs)}`,
+            text: `ACW +${fmtDuration(overflowMs)} →`
+          }));
+        }
+
+        const rightCol = el('div', { class: 'pd-gantt-right' }, [
+          el('span', { text: st.dur }),
+          st.attrCount > 0 ? el('span', { class: 'pd-jbadge attr', text: `${st.attrCount} attr` }) : null
+        ]);
+
         row.appendChild(lbl);
         row.appendChild(track);
+        row.appendChild(rightCol);
         row.addEventListener('click', () => toggleParticipantFilter(st.pid));
         ganttWrap.appendChild(row);
       });
@@ -1261,51 +1494,33 @@
         ['ivr', 'IVR / Flow'],
         ['acd', 'Coda (ACD)']
       ].map(([cls, txt]) => el('span', { class: 'pd-gantt-legend-item' }, [
-        el('span', { class: `pd-gantt-dot pd-gantt-seg ${cls}` }),
+        el('span', { class: `gantt-swatch gantt-swatch--${cls}` }),
         txt
       ])));
-      ganttWrap.appendChild(legend);
+
+      const scaleToggle = el('div', { class: 'pd-view-toggle' });
+      const btnFocus = el('button', { type: 'button', class: `pd-view-btn${effectiveMode === 'focus' ? ' active' : ''}`, text: 'Focus Chiamata' });
+      const btnFull = el('button', { type: 'button', class: `pd-view-btn${effectiveMode === 'full' ? ' active' : ''}`, text: 'Completa (incl. ACW)' });
+      btnFocus.addEventListener('click', () => { pdState.ganttScaleMode = 'focus'; renderJourneyStrip(conv); });
+      btnFull.addEventListener('click', () => { pdState.ganttScaleMode = 'full'; renderJourneyStrip(conv); });
+      scaleToggle.appendChild(btnFocus);
+      scaleToggle.appendChild(btnFull);
+
+      ganttWrap.appendChild(el('div', { class: 'pd-gantt-footer' }, [legend, scaleToggle]));
       strip.appendChild(ganttWrap);
       strip.classList.remove('hidden');
       return;
     }
 
-    // VISTA STEP: Customer Header Strip (fuori dalla catena)
-    if (customerItem) {
-      const cSel = pdState.selectedParticipantId === customerItem.pid;
-      const cStrip = el('div', { class: `pd-customer-strip${cSel ? ' is-selected' : ''}` });
-      cStrip.appendChild(el('span', { class: 'pd-role-pill customer', text: 'Cliente' }));
-      cStrip.appendChild(el('strong', { text: customerItem.label }));
-      cStrip.appendChild(el('span', { text: `· Durata totale: ${customerItem.dur}` }));
-      cStrip.appendChild(el('span', { text: `· Inizio: ${fmtAbsTime(customerItem.startMs).slice(0, 8)}` }));
-      if (customerItem.disconnect) {
-        cStrip.appendChild(el('span', null, [
-          '· Chiusura: ',
-          el('span', { class: `pd-jbadge ${disconnectTier(customerItem.disconnect)}`, text: customerItem.disconnect })
-        ]));
-      }
-      const cAttrBtn = el('button', {
-        type: 'button',
-        class: `pd-jbadge attr is-clickable${customerItem.attrCount === 0 ? ' is-zero' : ''}`,
-        title: 'Filtra i Participant Data del Cliente',
-        text: `${customerItem.attrCount} attr`
-      });
-      cAttrBtn.addEventListener('click', () => toggleParticipantFilter(customerItem.pid));
-      cStrip.appendChild(cAttrBtn);
-
-      if (customerItem.overwrites.length) {
-        cStrip.appendChild(el('span', {
-          class: 'pd-jbadge overwrite',
-          title: `Chiavi sovrascritte: ${customerItem.overwrites.join(', ')}`,
-          text: `⚠ ${customerItem.overwrites.length} overwrite`
-        }));
-      }
-      strip.appendChild(cStrip);
-    }
-
-    // Catena sequenziale a frecce (solo leg di instradamento/gestione)
+    // VISTA STEP: Catena sequenziale a frecce (solo leg di instradamento/gestione)
     const trackWrap = el('div', { class: 'pd-journey-track-wrap' });
     const track = el('div', { class: 'pd-journey-track' });
+    track.addEventListener('wheel', (e) => {
+      if (track.scrollWidth > track.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        track.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
 
     stepItems.forEach((st, i) => {
       if (i > 0) {
@@ -1313,9 +1528,10 @@
       }
       const dTier = disconnectTier(st.disconnect);
       const isErrStep = dTier === 'disc-err';
-      const isSel = pdState.selectedParticipantId === st.pid;
+      const isSel = Boolean(pdState.selectedParticipantId && pdState.selectedParticipantId === st.pid);
       const stepEl = el('div', {
         class: `pd-journey-step${isSel ? ' is-selected' : ''}${isErrStep ? ' is-error-step' : ''}`,
+        tabindex: '0',
         title: 'Clicca per filtrare/evidenziare il partecipante'
       });
 
@@ -1348,12 +1564,19 @@
         badges.appendChild(el('span', { class: `pd-jbadge ${dTier}`, text: st.disconnect }));
       }
       if (st.wrapups.length) {
-        badges.appendChild(el('span', { class: 'pd-jbadge wrap', text: `Wrap-up: ${st.wrapups[0].label}` }));
+        const rawWrap = st.wrapups[0].label;
+        badges.appendChild(el('span', {
+          class: 'pd-jbadge wrap',
+          title: `Wrap-up: ${rawWrap}`,
+          text: shortWrapupLabel(rawWrap)
+        }));
       }
-      badges.appendChild(el('span', {
-        class: `pd-jbadge attr${st.attrCount === 0 ? ' is-zero' : ''}`,
-        text: `${st.attrCount} attr`
-      }));
+      if (st.attrCount > 0) {
+        badges.appendChild(el('span', {
+          class: 'pd-jbadge attr',
+          text: `${st.attrCount} attr`
+        }));
+      }
       if (st.overwrites.length) {
         badges.appendChild(el('span', {
           class: 'pd-jbadge overwrite',
@@ -1362,14 +1585,17 @@
         }));
       }
 
-      // Cross-link contestuali per purpose (solo se ID valorizzato)
-      if ((st.purpose === 'ivr' || st.purpose === 'workflow' || st.purpose === 'bot') && st.flowId) {
-        const fBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Flow ↗' });
-        fBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          openAuditGuid(st.flowId);
-        });
-        badges.appendChild(fBtn);
+      // Cross-link contestuali per purpose (Audit Flow fallback anche per nome su IVR)
+      if (st.purpose === 'ivr' || st.purpose === 'workflow' || st.purpose === 'bot') {
+        if (st.flowId || st.flowName || st.label) {
+          const fBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Flow ↗' });
+          fBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (st.flowId) openAuditGuid(st.flowId);
+            else openAuditFlowByName(st.flowName || st.label);
+          });
+          badges.appendChild(fBtn);
+        }
       } else if (st.purpose === 'acd' && st.queueId) {
         const qBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Coda ↗' });
         qBtn.addEventListener('click', (ev) => {
@@ -1775,7 +2001,10 @@
   }
 
   async function runCompareById() {
-    const targetId = $('pdCompareIdInput').value.trim();
+    const targetId = extractConversationGuid($('pdCompareIdInput').value);
+    if (targetId && targetId !== $('pdCompareIdInput').value.trim()) {
+      $('pdCompareIdInput').value = targetId;
+    }
     const statusEl = $('pdCompareStatus');
     if (!UUID_RE.test(targetId)) {
       statusEl.textContent = 'Inserisci un Conversation ID valido (UUID).';
@@ -2004,6 +2233,16 @@
     });
 
     $('pdSearchBtn').addEventListener('click', runSearch);
+    ['pdConvId', 'pdCompareIdInput'].forEach((id) => {
+      $(id).addEventListener('paste', () => {
+        setTimeout(() => {
+          const extracted = extractConversationGuid($(id).value);
+          if (UUID_RE.test(extracted) && extracted !== $(id).value.trim()) {
+            $(id).value = extracted;
+          }
+        }, 0);
+      });
+    });
     $('pdConvId').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') runSearch();
     });
