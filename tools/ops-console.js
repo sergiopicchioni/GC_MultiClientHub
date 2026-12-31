@@ -577,17 +577,17 @@
 
     const idEnc = encodeURIComponent(entityId);
     const probes = {
-      OAuthClient: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/oauth/clients/${idEnc}`).then((d) => ({ type: 'OAuthClient', name: d.name })),
-      User: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/users/${idEnc}?state=any`).then((d) => ({ type: 'User', name: d.name || d.email || d.username })),
-      Integration: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/${idEnc}`).then((d) => ({ type: 'Integration', name: d.name })),
-      DataAction: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/actions/${idEnc}`).then((d) => ({ type: 'DataAction', name: d.name })),
-      Flow: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${idEnc}`).then((d) => ({ type: 'Flow', name: d.name })),
-      Datatable: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/datatables/${idEnc}`).then((d) => ({ type: 'Datatable', name: d.name })),
-      Schedule: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedules/${idEnc}`).then((d) => ({ type: 'Schedule', name: d.name })),
-      ScheduleGroup: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedulegroups/${idEnc}`).then((d) => ({ type: 'ScheduleGroup', name: d.name })),
-      Prompt: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/prompts/${idEnc}`).then((d) => ({ type: 'Prompt', name: d.name })),
-      Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name })),
-      Conversation: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${idEnc}`).then((d) => ({ type: 'Conversation', name: d.id || entityId }))
+      OAuthClient: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/oauth/clients/${idEnc}`).then((d) => ({ type: 'OAuthClient', name: d.name, raw: d })),
+      User: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/users/${idEnc}?state=any`).then((d) => ({ type: 'User', name: d.name || d.email || d.username, raw: d })),
+      Integration: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/${idEnc}`).then((d) => ({ type: 'Integration', name: d.name, raw: d })),
+      DataAction: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/actions/${idEnc}`).then((d) => ({ type: 'DataAction', name: d.name, raw: d })),
+      Flow: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${idEnc}`).then((d) => ({ type: 'Flow', name: d.name, raw: d })),
+      Datatable: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/datatables/${idEnc}`).then((d) => ({ type: 'Datatable', name: d.name, raw: d })),
+      Schedule: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedules/${idEnc}`).then((d) => ({ type: 'Schedule', name: d.name, raw: d })),
+      ScheduleGroup: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedulegroups/${idEnc}`).then((d) => ({ type: 'ScheduleGroup', name: d.name, raw: d })),
+      Prompt: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/prompts/${idEnc}`).then((d) => ({ type: 'Prompt', name: d.name, raw: d })),
+      Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name, raw: d })),
+      Conversation: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${idEnc}`).then((d) => ({ type: 'Conversation', name: d.id || entityId, raw: d }))
     };
 
     const h = String(hint || '').toUpperCase();
@@ -641,6 +641,100 @@
     });
   }
 
+  async function openEntityCardModal(client, entityId, info) {
+    if (!info || !info.raw) return;
+    const d = info.raw;
+    const typeLabel = info.type === 'OAuthClient' ? 'OAuth Client' : info.type;
+
+    $('detailModalTitle').textContent = `Scheda ${typeLabel} · ${info.name || entityId}`;
+    $('detailModalBody').innerHTML = '<div class="helper-text">Caricamento dettagli aggiuntivi...</div>';
+    $('detailModal').classList.remove('hidden');
+
+    // Risolvi eventuali createdBy / modifiedBy e ruoli associati
+    const userIds = [
+      d.createdBy && (typeof d.createdBy === 'string' ? d.createdBy : d.createdBy.id),
+      d.modifiedBy && (typeof d.modifiedBy === 'string' ? d.modifiedBy : d.modifiedBy.id),
+      d.dateToDelete ? null : null
+    ].filter((u) => UUID_RE.test(u || ''));
+
+    const userMap = userIds.length ? await window.MultiClientApp.resolveUserNames(client, userIds) : {};
+
+    const fmtUserRef = (uField) => {
+      if (!uField) return '—';
+      const uid = typeof uField === 'string' ? uField : uField.id;
+      const u = uid && userMap[uid];
+      if (u && u.name) {
+        return `${u.name} (${u.email ? `${u.email}, ` : ''}ID ${uid})`;
+      }
+      return uid || '—';
+    };
+
+    const fmtValidity = (sec) => {
+      if (sec == null) return '—';
+      const hrs = Math.round((Number(sec) / 3600) * 10) / 10;
+      return `${sec} secondi (${hrs} ore)`;
+    };
+
+    let rolesHtml = '';
+    if (info.type === 'OAuthClient' && Array.isArray(d.roleDivisions) && d.roleDivisions.length) {
+      const roleDetails = await Promise.all(d.roleDivisions.map(async (rd) => {
+        let rName = rd.roleId;
+        let rDesc = '';
+        try {
+          const rObj = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/authorization/roles/${encodeURIComponent(rd.roleId)}`);
+          if (rObj && rObj.name) rName = rObj.name;
+          if (rObj && rObj.description) rDesc = rObj.description;
+        } catch {}
+        const divLabel = rd.divisionId === '*' ? 'tutte le divisioni (*)' : rd.divisionId;
+        return `<div><strong>${escapeHtml(rName)}</strong> (<span class="mono">${escapeHtml(rd.roleId)}</span>)${rDesc ? ` — "${escapeHtml(rDesc)}"` : ''}, su ${escapeHtml(divLabel)}</div>`;
+      }));
+      rolesHtml = `<div class="detail-kv" style="grid-column: 1 / -1;"><span>Ruoli associati</span><div>${roleDetails.join('')}</div></div>`;
+    }
+
+    const kvItems = [
+      ['Tipo', typeLabel],
+      ['Nome', d.name || info.name || '—'],
+      ['ID', d.id || entityId, true],
+      ['Descrizione', d.description || '—'],
+      ['Stato', d.state || d.intendedState || (d.deleted ? 'deleted' : '—')]
+    ];
+
+    if (info.type === 'OAuthClient') {
+      kvItems.push(['Grant Type', d.authorizedGrantType || '—']);
+      kvItems.push(['Validità Token', fmtValidity(d.accessTokenValiditySeconds)]);
+    } else {
+      if (d.division) kvItems.push(['Division', d.division.name || d.division.id || '—']);
+      if (d.type) kvItems.push(['Sottotipo', d.type]);
+      if (d.email) kvItems.push(['Email', d.email]);
+      if (d.category) kvItems.push(['Categoria', d.category]);
+    }
+
+    if (d.dateCreated || d.createdDate) {
+      kvItems.push(['Creato il', `${fmtDate(d.dateCreated || d.createdDate)}${d.createdBy ? ` da ${fmtUserRef(d.createdBy)}` : ''}`]);
+    }
+    if (d.dateModified || d.modifiedDate) {
+      kvItems.push(['Ultima modifica', `${fmtDate(d.dateModified || d.modifiedDate)}${d.modifiedBy ? ` da ${fmtUserRef(d.modifiedBy)}` : ''}`]);
+    }
+
+    const gridHtml = kvItems.map(([k, v, isMono]) => `
+      <div class="detail-kv">
+        <span>${escapeHtml(k)}</span>
+        <div class="${isMono ? 'mono' : ''}">${escapeHtml(v)}</div>
+      </div>
+    `).join('');
+
+    $('detailModalBody').innerHTML = `
+      <div class="detail-kv-grid">
+        ${gridHtml}
+        ${rolesHtml}
+      </div>
+      <details class="pd-raw">
+        <summary>Payload JSON completo (${escapeHtml(typeLabel)})</summary>
+        <pre class="json-pre">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
+      </details>
+    `;
+  }
+
   async function resolveSingleRowEntity(client, meta, btnEl) {
     if (!client || !meta || !meta.entityId) return;
     if (btnEl) {
@@ -651,6 +745,7 @@
     if (info && info.name) {
       applyCachedEntityNames(client, opsState.events);
       applyFiltersAndRender();
+      await openEntityCardModal(client, meta.entityId, info);
     } else if (btnEl) {
       btnEl.textContent = 'Non trovato';
       btnEl.disabled = true;
@@ -910,6 +1005,19 @@
           resBtn.textContent = 'Risolvi ID';
           resBtn.addEventListener('click', () => resolveSingleRowEntity(window.MultiClientApp.getActiveClient(), m, resBtn));
           tr.querySelector('.ops-ent-cell').appendChild(resBtn);
+        } else if (m.resolvedEntity && m.entityId) {
+          const activeClient = window.MultiClientApp.getActiveClient();
+          const cache = activeClient && opsState.entityCacheByClient[activeClient.key];
+          const cachedInfo = cache && cache.get(m.entityId);
+          if (cachedInfo && cachedInfo.raw) {
+            const cardBtn = document.createElement('button');
+            cardBtn.type = 'button';
+            cardBtn.className = 'gc-btn gc-btn-secondary btn-xs';
+            cardBtn.style.marginTop = '4px';
+            cardBtn.textContent = 'Scheda Entità';
+            cardBtn.addEventListener('click', () => openEntityCardModal(activeClient, m.entityId, cachedInfo));
+            tr.querySelector('.ops-ent-cell').appendChild(cardBtn);
+          }
         }
 
         const grp = tr.querySelector('.action-group');
@@ -1040,6 +1148,19 @@
           resBtn.textContent = 'Risolvi ID';
           resBtn.addEventListener('click', () => resolveSingleRowEntity(window.MultiClientApp.getActiveClient(), m, resBtn));
           tr.querySelector('.ops-ent-cell').appendChild(resBtn);
+        } else if (m.resolvedEntity && m.entityId) {
+          const activeClient = window.MultiClientApp.getActiveClient();
+          const cache = activeClient && opsState.entityCacheByClient[activeClient.key];
+          const cachedInfo = cache && cache.get(m.entityId);
+          if (cachedInfo && cachedInfo.raw) {
+            const cardBtn = document.createElement('button');
+            cardBtn.type = 'button';
+            cardBtn.className = 'gc-btn gc-btn-secondary btn-xs';
+            cardBtn.style.marginTop = '4px';
+            cardBtn.textContent = 'Scheda Entità';
+            cardBtn.addEventListener('click', () => openEntityCardModal(activeClient, m.entityId, cachedInfo));
+            tr.querySelector('.ops-ent-cell').appendChild(cardBtn);
+          }
         }
 
         const grp = tr.querySelector('.action-group');
