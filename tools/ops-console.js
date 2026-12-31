@@ -622,14 +622,21 @@
   function applyCachedEntityNames(client, eventsMeta) {
     const cache = client && opsState.entityCacheByClient[client.key];
     eventsMeta.forEach((m) => {
-      if (!m.entityId || m.entityName) return;
+      if (!m.entityId || m.resolvedEntity) return;
       if (m.convId && m.entityId.toLowerCase() === m.convId.toLowerCase()) {
-        m.entityName = 'Conversation';
+        if (!m.entityName) m.entityName = 'Conversation';
+        m.resolvedEntity = true;
         return;
       }
       if (cache && cache.has(m.entityId)) {
         const info = cache.get(m.entityId);
-        if (info && info.name) m.entityName = `[${info.type}] ${info.name}`;
+        if (info && info.name) {
+          const label = `[${info.type}] ${info.name}`;
+          m.entityName = m.entityName && !m.entityName.includes(info.name)
+            ? `${m.entityName} · ${label}`
+            : label;
+          m.resolvedEntity = true;
+        }
       }
     });
   }
@@ -640,9 +647,8 @@
       btnEl.disabled = true;
       btnEl.textContent = '...';
     }
-    const info = await resolveEntityInfo(client, meta.entityId, `${meta.defId} ${meta.category}`);
+    const info = await resolveEntityInfo(client, meta.entityId, `${meta.defId} ${meta.category} ${meta.entityName || ''}`);
     if (info && info.name) {
-      meta.entityName = `[${info.type}] ${info.name}`;
       applyCachedEntityNames(client, opsState.events);
       applyFiltersAndRender();
     } else if (btnEl) {
@@ -896,7 +902,7 @@
           codeCell.appendChild(docLink);
         }
 
-        if (!m.entityName && m.entityId) {
+        if (!m.resolvedEntity && m.entityId && (!m.entityName || isLimitEvent(m))) {
           const resBtn = document.createElement('button');
           resBtn.type = 'button';
           resBtn.className = 'gc-btn gc-btn-secondary btn-xs';
@@ -1026,7 +1032,7 @@
           codeCell.appendChild(docLink);
         }
 
-        if (!m.entityName && m.entityId) {
+        if (!m.resolvedEntity && m.entityId && (!m.entityName || isLimitEvent(m))) {
           const resBtn = document.createElement('button');
           resBtn.type = 'button';
           resBtn.className = 'gc-btn gc-btn-secondary btn-xs';
