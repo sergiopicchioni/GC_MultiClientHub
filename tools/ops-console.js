@@ -1091,6 +1091,12 @@
     return id.startsWith('LIMIT') || cat.startsWith('LIMIT');
   }
 
+  function isTelephonyEvent(meta) {
+    const id = String((meta && meta.defId) || '').toUpperCase();
+    const cat = String((meta && meta.category) || '').toUpperCase();
+    return id.startsWith('TELEPHONY') || cat.startsWith('TELEPHONY');
+  }
+
   async function openRateLimitsModal(meta) {
     const client = window.MultiClientApp.getActiveClient();
     if (!client) return;
@@ -1241,10 +1247,113 @@
     await runRlQuery();
   }
 
-  function openEventDetail(meta) {
+  async function runTelephonyDeepAnalysis(client, meta, box, btn) {
+    if (!client || !meta || !meta.convId) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Analisi in corso...';
+    }
+    box.classList.remove('hidden');
+    box.innerHTML = '<div class="helper-text">Recupero dettagli conversazione e Station WebRTC...</div>';
+
+    try {
+      let conv;
+      try {
+        conv = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/analytics/conversations/${encodeURIComponent(meta.convId)}/details`);
+      } catch (err) {
+        if (err.status === 404) {
+          conv = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${encodeURIComponent(meta.convId)}`);
+        } else {
+          throw err;
+        }
+      }
+
+      const findings = [];
+      (conv.participants || []).forEach((p) => {
+        const isAgentLike = p.purpose === 'agent' || p.purpose === 'user';
+        let matchedSeg = null;
+        let matchedSess = null;
+
+        (p.sessions || []).forEach((s) => {
+          (s.segments || []).forEach((seg) => {
+            if (seg.errorCode || seg.disconnectType === 'error' || seg.disconnectType === 'peer') {
+              if (!matchedSeg || seg.errorCode) {
+                matchedSeg = seg;
+                matchedSess = s;
+              }
+            }
+          });
+          if (!matchedSess && isAgentLike) matchedSess = s;
+        });
+
+        if (isAgentLike || (matchedSeg && matchedSeg.errorCode)) {
+          findings.push({
+            purpose: p.purpose || '—',
+            participantName: p.participantName || p.name || '',
+            userId: p.userId || (p.user && p.user.id) || '',
+            errorCode: matchedSeg ? (matchedSeg.errorCode || '') : '',
+            disconnectType: matchedSeg ? (matchedSeg.disconnectType || '') : '',
+            sessionDnis: matchedSess ? (matchedSess.sessionDnis || matchedSess.dnis || '') : '',
+            edgeId: matchedSess ? (matchedSess.edgeId || '') : '',
+            mediaType: matchedSess ? (matchedSess.mediaType || '') : '',
+            direction: matchedSess ? (matchedSess.direction || '') : ''
+          });
+        }
+      });
+
+      if (!findings.length) {
+        box.innerHTML = '<div class="empty-state">Nessun partecipante agente o segmento con <code>errorCode</code> trovato nella conversazione.</div>';
+        return;
+      }
+
+      // Risolvi User + Station WebRTC associata via GET /api/v2/users/{userId}?expand=station
+      const userStations = {};
+      const uniqueUserIds = Array.from(new Set(findings.map((f) => f.userId).filter((id) => UUID_RE.test(id))));
+      await Promise.all(uniqueUserIds.map(async (uid) => {
+        try {
+          userStations[uid] = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/users/${encodeURIComponent(uid)}?expand=station`);
+        } catch {}
+      }));
+
+      const cardsHtml = findings.map((f) => {
+        const u = f.userId ? userStations[f.userId] : null;
+        const st = u && (u.station && (u.station.associatedStation || u.station.effectiveStation || u.station));
+        const userLabel = u ? `${u.name || '—'}${u.email ? ` (${u.email})` : ''}` : (f.participantName || '—');
+        const stationLabel = st
+          ? `${st.name || 'Station'} (${st.id || '—'})${st.type ? ` · ${st.type}` : ''}${st.status ? ` · ${st.status}` : ''}`
+          : '—';
+
+        return `
+          <div class="admin-form-box" style="margin-bottom:10px;">
+            <div style="font-weight:700; margin-bottom:8px;">Partecipante (${escapeHtml(f.purpose)}) · ${escapeHtml(userLabel)}</div>
+            <div class="detail-kv-grid" style="margin-bottom:6px;">
+              <div class="detail-kv"><span>User ID</span><div class="mono">${escapeHtml(f.userId || '—')}</div></div>
+              <div class="detail-kv"><span>Station WebRTC associata</span><div class="mono">${escapeHtml(stationLabel)}</div></div>
+              <div class="detail-kv"><span>errorCode</span><div class="mono">${escapeHtml(f.errorCode || '—')}</div></div>
+              <div class="detail-kv"><span>disconnectType</span><div class="mono">${escapeHtml(f.disconnectType || '—')}</div></div>
+              <div class="detail-kv"><span>sessionDnis (URI WebRTC)</span><div class="mono">${escapeHtml(f.sessionDnis || '—')}</div></div>
+              <div class="detail-kv"><span>edgeId / Media</span><div class="mono">${escapeHtml([f.edgeId, f.mediaType, f.direction].filter(Boolean).join(' · ') || '—')}</div></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      box.innerHTML = cardsHtml;
+    } catch (err) {
+      box.innerHTML = `<div class="alert alert-error"><span>Errore analisi Telefonia/WebRTC: ${escapeHtml(err.message)}</span></div>`;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Analizza WebRTC / Agente';
+      }
+    }
+  }
+
+  function openEventDetail(meta, autoAnalyzeTelephony = false) {
     const client = window.MultiClientApp.getActiveClient();
     const gcUrl = genesysOpsUrl(client);
     const limitEvt = isLimitEvent(meta);
+    const telEvt = isTelephonyEvent(meta) && Boolean(meta.convId);
     $('detailModalTitle').textContent = `Operational Event · ${meta.defId || meta.title}`;
     $('detailModalBody').innerHTML = `
       <div class="detail-kv-grid">
@@ -1262,6 +1371,7 @@
         ${limitEvt ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a>` : ''}
         ${client ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(gcUrl)}" target="_blank" rel="noopener noreferrer">Apri Operational Console su Genesys ↗</a>` : ''}
       </div>
+      <div id="telAnalysisBox" class="hidden" style="margin-bottom: 14px;"></div>
       <div style="margin-bottom: 8px; font-weight: 700; font-size: 13px;">Payload JSON</div>
       <pre class="json-pre">${escapeHtml(JSON.stringify(meta.raw, null, 2))}</pre>
     `;
@@ -1272,6 +1382,17 @@
       rlBtn.textContent = 'Query Rate Limits Aggregates';
       rlBtn.addEventListener('click', () => openRateLimitsModal(meta));
       $('detailModalActions').prepend(rlBtn);
+    }
+    if (telEvt) {
+      const telBtn = document.createElement('button');
+      telBtn.type = 'button';
+      telBtn.className = 'gc-btn gc-btn-primary btn-sm';
+      telBtn.textContent = 'Analizza WebRTC / Agente';
+      telBtn.addEventListener('click', () => runTelephonyDeepAnalysis(client, meta, $('telAnalysisBox'), telBtn));
+      $('detailModalActions').prepend(telBtn);
+      if (autoAnalyzeTelephony) {
+        runTelephonyDeepAnalysis(client, meta, $('telAnalysisBox'), telBtn);
+      }
     }
     $('detailModal').classList.remove('hidden');
   }
@@ -1385,6 +1506,15 @@
           btnRl.textContent = 'Rate Limits';
           btnRl.addEventListener('click', () => openRateLimitsModal(m));
           grp.appendChild(btnRl);
+        }
+
+        if (isTelephonyEvent(m) && m.convId) {
+          const btnTel = document.createElement('button');
+          btnTel.type = 'button';
+          btnTel.className = 'gc-btn gc-btn-secondary btn-xs';
+          btnTel.textContent = 'Analizza WebRTC';
+          btnTel.addEventListener('click', () => openEventDetail(m, true));
+          grp.appendChild(btnTel);
         }
 
         const btnDet = document.createElement('button');
