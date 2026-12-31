@@ -581,7 +581,7 @@ code {
 }
 
 /* ==========================================================================
-   Tool 1: Participant Data
+   Tool 1: Analisi Interazione
    ========================================================================== */
 .pd-status {
   display: inline-flex;
@@ -621,6 +621,91 @@ code {
   color: var(--neutral-900);
   margin-top: 2px;
   word-break: break-all;
+}
+
+.pd-summary .v-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pd-copy-inline {
+  flex-shrink: 0;
+  background: #ffffff;
+  border: 1px solid var(--neutral-300);
+  border-radius: var(--radius-sm);
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+.pd-copy-inline:hover {
+  background: var(--neutral-100);
+  border-color: var(--primary);
+}
+
+.pd-header-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pd-info-box {
+  background: var(--neutral-50);
+  border: 1px solid var(--neutral-200);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.pd-info-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--neutral-700);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--neutral-200);
+}
+
+.pd-info-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 38%) 1fr;
+  gap: 10px;
+  padding: 5px 0;
+  align-items: start;
+}
+
+.pd-info-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--neutral-600);
+}
+
+.pd-info-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pd-info-main {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--neutral-900);
+  word-break: break-word;
+}
+
+.pd-info-sub {
+  font-size: 12px;
+  color: var(--neutral-600);
+}
+
+.pd-info-empty {
+  font-size: 12.5px;
+  color: var(--neutral-500);
 }
 
 .pd-toolbar {

@@ -850,7 +850,7 @@
         extraActions.push(`<button type="button" class="gc-btn gc-btn-primary btn-sm" id="entAnalyzeArchBtn">Analizza Errore Architect</button>`);
       }
       if (convId) {
-        extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenPdBtn">Apri in Participant Data</button>`);
+        extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenPdBtn">Apri in Analisi Interazione</button>`);
       }
       if (flowId) {
         extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenAuditBtn">Vedi Audit del Flow</button>`);
@@ -1526,7 +1526,7 @@
           const btnPd = document.createElement('button');
           btnPd.type = 'button';
           btnPd.className = 'gc-btn gc-btn-secondary btn-xs';
-          btnPd.textContent = 'Participant Data';
+          btnPd.textContent = 'Analisi Interazione';
           btnPd.addEventListener('click', () => {
             window.dispatchEvent(new CustomEvent('mc:open-participant', { detail: { conversationId: m.convId } }));
           });

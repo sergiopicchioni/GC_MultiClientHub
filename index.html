@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; connect-src 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp https://*.workers.dev; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud;" />
   <title>Genesys Cloud Multi-Client Hub</title>
   <link type="text/css" rel="stylesheet" href="./shared/gc-theme.css?v=20261230-1" />
-  <link type="text/css" rel="stylesheet" href="./style.css?v=20261231-12" />
+  <link type="text/css" rel="stylesheet" href="./style.css?v=20261231-13" />
   <script src="./shared/gc-auth.js?v=20261230-1"></script>
   <script src="./vendor/echarts.min.js?v=5.6.0"></script>
 </head>
@@ -191,7 +191,7 @@
       <!-- Barra Multi-Tab per i diversi Tool -->
       <nav class="tabs-nav" role="tablist" aria-label="Strumenti disponibili">
         <button type="button" class="tab-btn active" data-tab="tab-participant" role="tab" aria-selected="true">
-          Participant Data
+          Analisi Interazione
         </button>
         <button type="button" class="tab-btn" data-tab="tab-audit" role="tab" aria-selected="false">
           Audit Explorer
@@ -204,13 +204,13 @@
         </button>
       </nav>
 
-      <!-- TAB 1: Participant Data -->
+      <!-- TAB 1: Analisi Interazione -->
       <section id="tab-participant" class="tab-panel active" role="tabpanel">
         <div class="card">
           <div class="card-header-row">
             <div>
-              <div class="card-title">Tool: Lettura Participant Data conversazione</div>
-              <div class="card-subtitle">Interroga la conversazione sull'org del cliente attivo (Real-time o Analytics Job asincrono).</div>
+              <div class="card-title">Tool: Analisi Interazione</div>
+              <div class="card-subtitle">Interroga i dettagli e i participant data della conversazione sull'org del cliente attivo (Real-time o Analytics Job asincrono).</div>
             </div>
             <span class="gc-pill" id="pdClientGuardPill">Richiede connessione cliente</span>
           </div>
@@ -222,7 +222,7 @@
             </label>
 
             <div>
-              <button type="button" class="gc-btn gc-btn-primary btn-search" id="pdSearchBtn">Cerca participant data</button>
+              <button type="button" class="gc-btn gc-btn-primary btn-search" id="pdSearchBtn">Analizza interazione</button>
               <button type="button" class="gc-btn gc-btn-secondary btn-search hidden" id="pdCancelBtn">Annulla</button>
             </div>
           </div>
@@ -272,11 +272,11 @@
           </details>
         </div>
 
-        <!-- Risultato Participant Data -->
+        <!-- Risultato Analisi Interazione -->
         <div class="card hidden" id="pdResultCard">
           <div class="card-header-row">
             <div>
-              <div class="card-title">Risultato conversazione</div>
+              <div class="card-title">Dettagli &amp; Participant Data interazione</div>
               <div class="card-subtitle" id="pdSourceLabel">—</div>
             </div>
             <a id="pdOpenGenesysLink" class="gc-btn gc-btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
@@ -285,6 +285,7 @@
           </div>
 
           <div class="pd-summary" id="pdSummary"></div>
+          <div class="pd-header-sections hidden" id="pdHeaderSections"></div>
 
           <div class="pd-toolbar">
             <input type="text" id="pdFilterInput" class="form-input" placeholder="Filtra per nome o valore dell'attributo..." />
@@ -876,8 +877,8 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td><strong>Participant Data</strong></td>
-                    <td class="mono">conversation:communication:view, analytics:conversationDetail:view, routing:queue:view, directory:user:view</td>
+                    <td><strong>Analisi Interazione</strong></td>
+                    <td class="mono">conversation:communication:view, analytics:conversationDetail:view, routing:queue:view, directory:user:view, routing:wrapupcode:view (opzionale)</td>
                   </tr>
                   <tr>
                     <td><strong>Audit Explorer</strong></td>
@@ -908,9 +909,9 @@
     </div>
   </div>
 
-  <script src="./app.js?v=20261230-1"></script>
-  <script src="./tools/participant-data.js?v=20261230-1"></script>
+  <script src="./app.js?v=20261231-13"></script>
+  <script src="./tools/participant-data.js?v=20261231-13"></script>
   <script src="./tools/audit-explorer.js?v=20261231-18"></script>
-  <script src="./tools/ops-console.js?v=20261231-21"></script>
+  <script src="./tools/ops-console.js?v=20261231-22"></script>
 </body>
 </html>

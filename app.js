@@ -45,6 +45,7 @@
     clientTokens: {},     // key -> { token, expiresAt, region, clientId }
     userCacheByClient: {},  // clientKey -> { userId: userObj }
     queueCacheByClient: {}, // clientKey -> { queueId: queueObj }
+    wrapupCacheByClient: {}, // clientKey -> { wrapupId: wrapupObj }
     editingKey: null,     // key in modifica nel tab Admin
     activeTab: 'tab-participant'
   };
@@ -627,6 +628,7 @@
     if (p.includes('/api/v2/audits/')) return 'audits:audit:view';
     if (p.includes('/api/v2/usage/events')) return 'usage:event:view (Operational Console)';
     if (p.includes('/api/v2/routing/queues')) return 'routing:queue:view';
+    if (p.includes('/api/v2/routing/wrapupcodes')) return 'routing:wrapupcode:view';
     if (p.includes('/api/v2/users')) return 'directory:user:view';
     return '';
   }
@@ -660,6 +662,22 @@
         (data.entities || []).forEach((q) => { cache[q.id] = q; });
       } catch {}
     }
+    return cache;
+  }
+
+  async function resolveWrapupNames(client, ids = []) {
+    if (!client) return {};
+    if (!state.wrapupCacheByClient[client.key]) state.wrapupCacheByClient[client.key] = {};
+    const cache = state.wrapupCacheByClient[client.key];
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const missing = Array.from(new Set(ids.filter((id) => id && uuidRe.test(id) && !cache[id])));
+
+    await Promise.all(missing.map(async (id) => {
+      try {
+        const w = await clientApiFetchFor(client, `/api/v2/routing/wrapupcodes/${encodeURIComponent(id)}`);
+        if (w && w.id) cache[w.id] = w;
+      } catch {}
+    }));
     return cache;
   }
 
@@ -1234,6 +1252,7 @@
     clientApiFetchFor,
     resolveUserNames,
     resolveQueueNames,
+    resolveWrapupNames,
     internalApiFetch,
     reloadClients: loadClientsFromDatatable,
     showAlert

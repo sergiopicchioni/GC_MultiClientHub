@@ -26,7 +26,8 @@
     conversation: null,
     source: '',
     userMap: {},
-    queueMap: {}
+    queueMap: {},
+    wrapupMap: {}
   };
 
   function $(id) {
@@ -108,24 +109,38 @@
 
   // Normalizza la risposta di GET /api/v2/conversations/{id} nel formato analytics-like
   function normalizeRealtimeConversation(raw) {
+    let firstDirection = '';
     const participants = (raw.participants || []).map((p) => {
       const sessions = [];
+      const wrapup = p.wrapup || {};
+      const pDisconnect = p.disconnectType || '';
+      const pQueueId = p.queueId || (p.queue && p.queue.id) || null;
+      const pQueueName = p.queueName || (p.queue && p.queue.name) || '';
+
       ['calls', 'chats', 'emails', 'messages', 'callbacks', 'videos'].forEach((mediaListKey) => {
         (p[mediaListKey] || []).forEach((m) => {
+          if (!firstDirection && m.direction) firstDirection = m.direction;
+          const mWrap = m.wrapup || {};
           sessions.push({
             mediaType: mediaListKey.replace(/s$/, ''),
-            direction: m.direction,
+            direction: m.direction || '',
             ani: m.self && m.self.addressNormalized ? m.self.addressNormalized : (p.ani || ''),
             dnis: m.other && m.other.addressNormalized ? m.other.addressNormalized : (p.dnis || ''),
+            remote: (m.other && (m.other.name || m.other.addressDisplayable)) || '',
             segments: [{
               segmentStart: m.connectedTime || m.startHoldTime || p.startTime,
               segmentEnd: m.disconnectedTime || p.endTime,
-              queueId: p.queueId || (p.queue && p.queue.id) || null
+              queueId: pQueueId,
+              disconnectType: m.disconnectType || pDisconnect,
+              wrapUpCode: mWrap.code || wrapup.code || '',
+              wrapUpName: mWrap.name || wrapup.name || '',
+              wrapUpNote: mWrap.notes || wrapup.notes || '',
+              wrapUpTags: mWrap.tags || wrapup.tags || []
             }]
           });
         });
       });
-      if (!sessions.length && (p.startTime || p.endTime || p.queueId)) {
+      if (!sessions.length && (p.startTime || p.endTime || pQueueId || pDisconnect || wrapup.code || wrapup.name)) {
         sessions.push({
           mediaType: p.mediaType || '',
           direction: '',
@@ -134,7 +149,12 @@
           segments: [{
             segmentStart: p.startTime,
             segmentEnd: p.endTime,
-            queueId: p.queueId || (p.queue && p.queue.id) || null
+            queueId: pQueueId,
+            disconnectType: pDisconnect,
+            wrapUpCode: wrapup.code || '',
+            wrapUpName: wrapup.name || '',
+            wrapUpNote: wrapup.notes || '',
+            wrapUpTags: wrapup.tags || []
           }]
         });
       }
@@ -144,17 +164,21 @@
         participantName: p.name || p.participantName || '',
         purpose: p.purpose,
         userId: p.userId || (p.user && p.user.id) || '',
+        queueName: pQueueName,
+        disconnectType: pDisconnect,
         attributes: p.attributes || {},
         sessions
       };
     });
 
-    const firstStart = raw.startTime || (raw.participants && raw.participants[0] && raw.participants[0].startTime) || null;
+    const startCandidates = [raw.startTime].concat((raw.participants || []).map((p) => p.startTime)).filter(Boolean).sort();
+    const firstStart = startCandidates[0] || null;
     return {
       conversationId: raw.id,
+      externalTag: raw.externalTag || '',
       conversationStart: firstStart,
       conversationEnd: raw.endTime || null,
-      originatingDirection: (raw.participants && raw.participants[0] && raw.participants[0].calls && raw.participants[0].calls[0] && raw.participants[0].calls[0].direction) || '',
+      originatingDirection: raw.originatingDirection || firstDirection || '',
       participants,
       _rawRealtime: raw
     };
@@ -343,21 +367,25 @@
 
       pdState.conversation = conv;
       pdState.source = source;
-      setStatus('Risoluzione nomi code e utenti...', 'busy');
+      setStatus('Risoluzione nomi code, utenti e wrap-up...', 'busy');
       const uIds = [];
       const qIds = [];
+      const wIds = [];
       (conv.participants || []).forEach((p) => {
         if (p.userId) uIds.push(p.userId);
         (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
           if (seg.queueId) qIds.push(seg.queueId);
+          if (seg.wrapUpCode && !seg.wrapUpName && UUID_RE.test(seg.wrapUpCode)) wIds.push(seg.wrapUpCode);
         }));
       });
-      const [uMap, qMap] = await Promise.all([
+      const [uMap, qMap, wMap] = await Promise.all([
         app.resolveUserNames(client, uIds),
-        app.resolveQueueNames(client, qIds)
+        app.resolveQueueNames(client, qIds),
+        app.resolveWrapupNames(client, wIds)
       ]);
       pdState.userMap = uMap || {};
       pdState.queueMap = qMap || {};
+      pdState.wrapupMap = wMap || {};
 
       setStatus(`Conversazione trovata (${source}).`, 'ok');
       renderResult();
@@ -366,7 +394,7 @@
         setStatus('Ricerca annullata.', '');
       } else {
         setStatus(`Errore: ${e.message}`, 'err');
-        app.showAlert(`Errore ricerca Participant Data: ${e.message}`, 'error');
+        app.showAlert(`Errore Analisi Interazione: ${e.message}`, 'error');
       }
     } finally {
       pdState.running = false;
@@ -463,30 +491,232 @@
     return lines;
   }
 
+  const MEDIA_LABELS = {
+    voice: 'Call',
+    call: 'Call',
+    chat: 'Chat',
+    email: 'Email',
+    message: 'Message',
+    callback: 'Callback',
+    video: 'Video',
+    cobrowse: 'Co-browse',
+    screenshare: 'Screen Share'
+  };
+
+  function mediaTypeLabel(m) {
+    if (!m) return '';
+    const k = String(m).toLowerCase();
+    return MEDIA_LABELS[k] || (k.charAt(0).toUpperCase() + k.slice(1));
+  }
+
+  function formatCamelOrSlug(v) {
+    if (!v) return '';
+    const s = String(v).trim();
+    if (!s) return '';
+    return s
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function participantDisconnectReason(p) {
+    let reason = '';
+    (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
+      if (seg.disconnectType) reason = seg.disconnectType;
+    }));
+    return formatCamelOrSlug(reason || p.disconnectType || '');
+  }
+
+  function participantDisplayName(p, fallbackDirection) {
+    if (p.userId && pdState.userMap[p.userId] && pdState.userMap[p.userId].name) {
+      return pdState.userMap[p.userId].name;
+    }
+    if (p.participantName) return p.participantName;
+    for (const s of (p.sessions || [])) {
+      if (s.remoteNameDisplayable) return s.remoteNameDisplayable;
+      if (s.remote) return s.remote;
+      if (fallbackDirection === 'inbound' && s.ani) return s.ani;
+      if (fallbackDirection === 'outbound' && s.dnis) return s.dnis;
+      if (s.ani) return s.ani;
+      if (s.dnis) return s.dnis;
+    }
+    return purposeLabel(p.purpose);
+  }
+
+  function participantWrapups(p) {
+    const out = [];
+    const seen = new Set();
+    (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
+      const code = seg.wrapUpCode || '';
+      const resolved = seg.wrapUpName || (pdState.wrapupMap[code] && pdState.wrapupMap[code].name) || '';
+      const note = seg.wrapUpNote || '';
+      const tags = Array.isArray(seg.wrapUpTags) ? seg.wrapUpTags.filter(Boolean) : [];
+      if (!code && !resolved && !note && !tags.length) return;
+      const key = `${code}|${resolved}|${note}|${tags.join(',')}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        code,
+        label: resolved || code || '—',
+        note,
+        tags
+      });
+    }));
+    return out;
+  }
+
+  function extractInteractionMeta(conv) {
+    const parts = conv.participants || [];
+    const mediaTypes = [];
+    const queues = [];
+    let dir = conv.originatingDirection || '';
+
+    parts.forEach((p) => {
+      (p.sessions || []).forEach((s) => {
+        const ml = mediaTypeLabel(s.mediaType);
+        if (ml && !mediaTypes.includes(ml)) mediaTypes.push(ml);
+        if (!dir && s.direction) dir = s.direction;
+        (s.segments || []).forEach((seg) => {
+          if (seg.queueId) {
+            const q = pdState.queueMap[seg.queueId];
+            const qLabel = (q && q.name) || p.queueName || seg.queueId;
+            if (qLabel && !queues.includes(qLabel)) queues.push(qLabel);
+          }
+        });
+      });
+      if (!queues.length && p.queueName && !queues.includes(p.queueName)) {
+        queues.push(p.queueName);
+      }
+    });
+
+    const dirLower = String(dir || '').toLowerCase();
+    const internalParticipants = [];
+    const externalParticipants = [];
+    const wrapups = [];
+
+    parts.forEach((p) => {
+      const name = participantDisplayName(p, dirLower);
+      const disconnectReason = participantDisconnectReason(p);
+
+      if (p.purpose === 'agent' || p.purpose === 'user') {
+        internalParticipants.push({ name, disconnectReason });
+      } else if (p.purpose === 'customer' || p.purpose === 'external') {
+        externalParticipants.push({ name, disconnectReason });
+      }
+
+      participantWrapups(p).forEach((w) => {
+        wrapups.push({
+          participantName: name,
+          label: w.label,
+          code: w.code,
+          note: w.note,
+          tags: w.tags
+        });
+      });
+    });
+
+    return {
+      interactionType: mediaTypes.length ? mediaTypes.join(', ') : '—',
+      direction: dir ? formatCamelOrSlug(dir) : '—',
+      queues: queues.length ? queues.join(', ') : '—',
+      externalTag: conv.externalTag || '',
+      internalParticipants,
+      externalParticipants,
+      wrapups
+    };
+  }
+
+  function makeSummaryItem(label, value, copyValue) {
+    const valChildren = [el('span', { text: String(value || '—') })];
+    if (copyValue) {
+      const btn = el('button', {
+        type: 'button',
+        class: 'pd-copy-inline',
+        title: `Copia ${label}`,
+        'aria-label': `Copia ${label}`,
+        text: 'Copia'
+      });
+      btn.addEventListener('click', () => copyText(String(copyValue), `${label} copiato.`));
+      valChildren.push(btn);
+    }
+    return el('div', { class: 'item' }, [
+      el('div', { class: 'k', text: label }),
+      el('div', { class: copyValue ? 'v v-row' : 'v' }, valChildren)
+    ]);
+  }
+
+  function renderParticipantSummaryList(entries) {
+    if (!entries.length) return el('div', { class: 'pd-info-empty', text: '—' });
+    const list = el('div', { class: 'pd-info-list' });
+    entries.forEach((entry) => {
+      const children = [el('div', { class: 'pd-info-main', text: entry.name })];
+      if (entry.disconnectReason) {
+        children.push(el('div', { class: 'pd-info-sub', text: `Disconnect Reason: ${entry.disconnectReason}` }));
+      }
+      list.appendChild(el('div', { class: 'pd-info-entry' }, children));
+    });
+    return list;
+  }
+
   function renderSummary(conv) {
     const parts = conv.participants || [];
     const withData = parts.filter((p) => attrEntries(p).length > 0).length;
     const dur = (conv.conversationStart && conv.conversationEnd)
       ? fmtDuration(new Date(conv.conversationEnd) - new Date(conv.conversationStart))
       : '—';
-
-    const items = [
-      ['Conversation ID', conv.conversationId],
-      ['Inizio', fmtDate(conv.conversationStart)],
-      ['Fine', fmtDate(conv.conversationEnd)],
-      ['Durata', dur],
-      ['Direzione', conv.originatingDirection || '—'],
-      ['Partecipanti', `${parts.length} (${withData} con participant data)`]
-    ];
+    const meta = extractInteractionMeta(conv);
 
     const box = $('pdSummary');
     box.textContent = '';
-    items.forEach(([k, v]) => {
-      box.appendChild(el('div', { class: 'item' }, [
-        el('div', { class: 'k', text: k }),
-        el('div', { class: 'v', text: String(v) })
-      ]));
-    });
+    box.appendChild(makeSummaryItem('Tipo Interazione', meta.interactionType));
+    box.appendChild(makeSummaryItem('Interaction ID', conv.conversationId, conv.conversationId));
+    box.appendChild(makeSummaryItem('External Tag', meta.externalTag || '—', meta.externalTag || null));
+    box.appendChild(makeSummaryItem('Direzione', meta.direction));
+    box.appendChild(makeSummaryItem('Coda', meta.queues));
+    box.appendChild(makeSummaryItem('Inizio', fmtDate(conv.conversationStart)));
+    box.appendChild(makeSummaryItem('Fine', fmtDate(conv.conversationEnd)));
+    box.appendChild(makeSummaryItem('Durata', dur));
+    box.appendChild(makeSummaryItem('Partecipanti', `${parts.length} (${withData} con participant data)`));
+
+    const sections = $('pdHeaderSections');
+    sections.textContent = '';
+
+    const participantsBox = el('div', { class: 'pd-info-box' }, [
+      el('div', { class: 'pd-info-title', text: 'Partecipanti & Disconnect Reason' }),
+      el('div', { class: 'pd-info-row' }, [
+        el('div', { class: 'pd-info-label', text: 'Internal Participant(s)' }),
+        renderParticipantSummaryList(meta.internalParticipants)
+      ]),
+      el('div', { class: 'pd-info-row' }, [
+        el('div', { class: 'pd-info-label', text: 'External Participant(s)' }),
+        renderParticipantSummaryList(meta.externalParticipants)
+      ])
+    ]);
+
+    const wrapupBox = el('div', { class: 'pd-info-box' }, [
+      el('div', { class: 'pd-info-title', text: 'Wrap-up Information' })
+    ]);
+    if (meta.wrapups.length) {
+      meta.wrapups.forEach((w) => {
+        wrapupBox.appendChild(el('div', { class: 'pd-info-row' }, [
+          el('div', { class: 'pd-info-label', text: 'Name' }),
+          el('div', { class: 'pd-info-main', text: w.participantName })
+        ]));
+        const codeChildren = [el('div', { class: 'pd-info-main mono', text: w.label })];
+        if (w.note) codeChildren.push(el('div', { class: 'pd-info-sub', text: `Note: ${w.note}` }));
+        if (w.tags && w.tags.length) codeChildren.push(el('div', { class: 'pd-info-sub', text: `Tag: ${w.tags.join(', ')}` }));
+        wrapupBox.appendChild(el('div', { class: 'pd-info-row' }, [
+          el('div', { class: 'pd-info-label', text: 'Code' }),
+          el('div', { class: 'pd-info-list' }, codeChildren)
+        ]));
+      });
+    } else {
+      wrapupBox.appendChild(el('div', { class: 'pd-info-empty', text: 'Nessun wrap-up registrato.' }));
+    }
+
+    sections.appendChild(participantsBox);
+    sections.appendChild(wrapupBox);
+    sections.classList.remove('hidden');
   }
 
   function renderParticipants() {
@@ -535,6 +765,12 @@
         meta.appendChild(el('div', { text: `Utente: ${uLabel}` }));
       }
       if (range.start) meta.appendChild(el('div', { text: `Attivo dal ${fmtDate(range.start)}${range.end ? ` al ${fmtDate(range.end)}` : ''}` }));
+      const disc = participantDisconnectReason(p);
+      if (disc) meta.appendChild(el('div', { text: `Disconnect Reason: ${disc}` }));
+      const wraps = participantWrapups(p);
+      if (wraps.length) {
+        meta.appendChild(el('div', { text: `Wrap-up: ${wraps.map((w) => w.label + (w.note ? ` (${w.note})` : '')).join(', ')}` }));
+      }
       sessionLines(p).forEach((l) => meta.appendChild(el('div', { text: l })));
 
       const card = el('div', { class: 'pd-card' }, [head, meta]);
