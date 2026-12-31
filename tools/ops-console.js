@@ -598,19 +598,25 @@
           if (Array.isArray(d.entities) && d.entities.length) d = d.entities[0];
           else if (d.flowInstance) d = d.flowInstance;
         }
+        if (d && (d.failed === true || String(d.statusCode) === '404') && !d.downloadUri) {
+          const err = new Error('FlowInstance not found or expired (404)');
+          err.status = 404;
+          throw err;
+        }
         if (d && d.downloadUri) {
           const dlUri = d.downloadUri;
           try {
             const dlRes = await fetch(dlUri);
             if (dlRes.ok) {
               const rendered = await dlRes.json();
-              d = Object.assign({}, rendered, { downloadUri: dlUri, _jobId: d.id });
+              const flowData = rendered.flow || rendered;
+              d = Object.assign({}, flowData, { _rendered: rendered, downloadUri: dlUri, _jobId: d.id });
             }
           } catch {}
         }
         return {
           type: 'FlowInstance',
-          name: (d.flow && d.flow.name) ? `${d.flow.name} (Instance)` : (d.flowName || d.id || entityId),
+          name: (d.flow && d.flow.name) ? `${d.flow.name} (Instance)` : (d.name || d.flowName || d.id || entityId),
           raw: d
         };
       },
@@ -620,7 +626,18 @@
       ScheduleGroup: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedulegroups/${idEnc}`).then((d) => ({ type: 'ScheduleGroup', name: d.name, raw: d })),
       Prompt: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/prompts/${idEnc}`).then((d) => ({ type: 'Prompt', name: d.name, raw: d })),
       Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name, raw: d })),
-      Conversation: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${idEnc}`).then((d) => ({ type: 'Conversation', name: d.id || entityId, raw: d }))
+      Conversation: async () => {
+        try {
+          const d = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${idEnc}`);
+          return { type: 'Conversation', name: d.id || entityId, raw: d };
+        } catch (err) {
+          if (err && err.status === 404) {
+            const ad = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/analytics/conversations/${idEnc}/details`);
+            return { type: 'Conversation', name: ad.conversationId || entityId, raw: ad };
+          }
+          throw err;
+        }
+      }
     };
 
     const h = String(hint || '').toUpperCase();
@@ -738,16 +755,39 @@
     } else if (info.type === 'FlowInstance') {
       const flowObj = d.flow || {};
       const divObj = flowObj.division || d.division || {};
-      const flowName = flowObj.name || d.flowName || '';
-      const flowId = flowObj.id || d.flowId || '';
+      const flowName = flowObj.name || d.name || d.flowName || '';
+      const flowId = flowObj.id || d.flowId || d.id || '';
+      let divLabel = divObj.name || d.divisionName || '';
+      if (!divLabel && divObj.id) {
+        try {
+          const divRes = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/authorization/divisions/${encodeURIComponent(divObj.id)}`);
+          if (divRes && divRes.name) divLabel = `${divRes.name} (${divObj.id})`;
+        } catch {}
+        if (!divLabel && flowId) {
+          try {
+            const flRes = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${encodeURIComponent(flowId)}`);
+            if (flRes && flRes.division && flRes.division.name) divLabel = `${flRes.division.name} (${divObj.id})`;
+          } catch {}
+        }
+        if (!divLabel) divLabel = divObj.id;
+      }
+
+      const execArr = Array.isArray(d.execution) ? d.execution : [];
+      const endedEv = execArr.find((x) => x && x.endedFlow);
+      const exitReason = (endedEv && endedEv.endedFlow && endedEv.endedFlow.flowExitReason) || d.exitReason || d.flowExitReason || '';
+      const startDt = d.startDateTime || (execArr[0] && (execArr[0].dateTime || execArr[0].startDateTime)) || '';
+      const endDt = d.endDateTime || (endedEv && (endedEv.dateTime || endedEv.endDateTime)) || '';
+
       kvItems.push(['Flow', flowName ? `${flowName}${flowId ? ` (${flowId})` : ''}` : (flowId || '—')]);
-      kvItems.push(['Divisione', divObj.name || divObj.id || d.divisionName || '—']);
-      if (d.flowType || d.flowVersion) kvItems.push(['Tipo / Versione', `${d.flowType || '—'} · v${d.flowVersion || '—'}`]);
+      kvItems.push(['Divisione', divLabel || '—']);
+      if (d.flowType || d.type || d.flowVersion || d.version) {
+        kvItems.push(['Tipo / Versione', `${d.flowType || d.type || '—'} · v${d.flowVersion || d.version || '—'}`]);
+      }
       const convId = (d.conversation && d.conversation.id) || d.conversationId || '';
       if (convId) kvItems.push(['Conversation ID', convId, true]);
-      if (d.startDateTime) kvItems.push(['Inizio Esecuzione', fmtDate(d.startDateTime)]);
-      if (d.endDateTime) kvItems.push(['Fine Esecuzione', fmtDate(d.endDateTime)]);
-      if (d.exitReason || d.flowExitReason) kvItems.push(['Exit Reason', d.exitReason || d.flowExitReason]);
+      if (startDt) kvItems.push(['Inizio Esecuzione', fmtDate(startDt)]);
+      if (endDt) kvItems.push(['Fine Esecuzione', fmtDate(endDt)]);
+      if (exitReason) kvItems.push(['Exit Reason', exitReason]);
     } else {
       if (d.division) kvItems.push(['Division', d.division.name || d.division.id || '—']);
       if (d.type) kvItems.push(['Sottotipo', d.type]);
