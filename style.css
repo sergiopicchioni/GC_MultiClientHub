@@ -1308,3 +1308,11 @@ html[data-theme="dark"] .ops-trend-tooltip {
   color: var(--primary);
   border-color: var(--primary);
 }
+
+html[data-theme="dark"] .pd-raw pre,
+html[data-theme="dark"] .json-pre,
+html[data-theme="dark"] .code-sample {
+  background: #0b0f17;
+  color: #e5e7eb;
+  border: 1px solid #374151;
+}
