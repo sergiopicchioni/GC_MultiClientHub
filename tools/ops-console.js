@@ -674,7 +674,7 @@
     else if (h.includes('TELEPHONY')) order = ['Queue', 'User', 'Flow', 'Conversation'];
 
     let found = null;
-    let saw403 = false;
+    const forbiddenKinds = [];
     for (const kind of order) {
       try {
         const res = await probes[kind]();
@@ -683,12 +683,12 @@
           break;
         }
       } catch (err) {
-        if (err && err.status === 403) saw403 = true;
+        if (err && err.status === 403) forbiddenKinds.push(kind);
       }
     }
 
-    if (!found && saw403) {
-      found = { type: '403', name: 'Permesso lettura mancante' };
+    if (!found && forbiddenKinds.length) {
+      found = { type: '403', name: `Permesso mancante (${forbiddenKinds.join(', ')})` };
     }
 
     cache.set(entityId, found);
@@ -972,6 +972,23 @@
     return null;
   }
 
+  function detectActionLoops(execArr, counts = new Map()) {
+    if (!Array.isArray(execArr)) return counts;
+    for (const item of execArr) {
+      if (!item || typeof item !== 'object') continue;
+      const actKey = Object.keys(item).find((k) => k.startsWith('action'));
+      if (actKey && item[actKey]) {
+        const act = item[actKey];
+        const label = `${actKey}${act.actionName ? `: ${act.actionName}` : ''}${act.actionId ? ` (${act.actionId})` : ''}`;
+        counts.set(label, (counts.get(label) || 0) + 1);
+      }
+      if (item.actionCallCommonModule && Array.isArray(item.actionCallCommonModule.execution)) {
+        detectActionLoops(item.actionCallCommonModule.execution, counts);
+      }
+    }
+    return counts;
+  }
+
   async function runArchitectDeepAnalysis(client, d, box, btn) {
     btn.disabled = true;
     btn.textContent = 'Analisi in corso...';
@@ -1003,8 +1020,17 @@
         ? '<div class="alert alert-warning" style="margin-bottom:10px;"><span><strong>Nota:</strong> <code>flowExecutionInputOutputs</code> è <code>false</code> su questa org: input/output dettagliati di Data Action e Common Module non sono loggati.</span></div>'
         : '';
 
+      const loopCounts = detectActionLoops(d.execution);
+      const topLoops = Array.from(loopCounts.entries())
+        .filter(([, cnt]) => cnt >= 5)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5);
+      const loopWarningHtml = topLoops.length
+        ? `<div class="alert alert-warning" style="margin-bottom:10px;"><span><strong>Possibile Loop / Ripetizione rilevata:</strong> ${topLoops.map(([lbl, cnt]) => `<code>${escapeHtml(lbl)}</code> × <strong>${cnt}</strong>`).join(' · ')}</span></div>`
+        : '';
+
       if (!errors.length) {
-        box.innerHTML = `${ioWarningHtml}${versionStatsHtml}<div class="empty-state">Nessun <code>eventError</code> trovato in <code>data.flow.execution</code>.</div>`;
+        box.innerHTML = `${ioWarningHtml}${versionStatsHtml}${loopWarningHtml}<div class="empty-state">Nessun <code>eventError</code> trovato in <code>data.flow.execution</code>.</div>`;
         return;
       }
 
@@ -1065,7 +1091,7 @@
         `);
       }
 
-      box.innerHTML = `${ioWarningHtml}${versionStatsHtml}${cardsHtml.join('')}`;
+      box.innerHTML = `${ioWarningHtml}${versionStatsHtml}${loopWarningHtml}${cardsHtml.join('')}`;
     } catch (err) {
       box.innerHTML = `<div class="alert alert-error"><span>Errore analisi Architect: ${escapeHtml(err.message)}</span></div>`;
     } finally {
