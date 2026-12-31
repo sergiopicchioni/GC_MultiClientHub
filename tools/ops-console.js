@@ -813,11 +813,17 @@
     if (info.type === 'FlowInstance') {
       const convId = (d.conversation && d.conversation.id) || d.conversationId || '';
       const flowId = (d.flow && d.flow.id) || d.flowId || '';
+      if (Array.isArray(d.execution) && d.execution.length) {
+        extraActions.push(`<button type="button" class="gc-btn gc-btn-primary btn-sm" id="entAnalyzeArchBtn">Analizza Errore Architect</button>`);
+      }
       if (convId) {
-        extraActions.push(`<button type="button" class="gc-btn gc-btn-primary btn-sm" id="entOpenPdBtn">Apri in Participant Data</button>`);
+        extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenPdBtn">Apri in Participant Data</button>`);
       }
       if (flowId) {
         extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenAuditBtn">Vedi Audit del Flow</button>`);
+      }
+      if (d.invokingContext && d.invokingContext.flow && d.invokingContext.flow.flowExecutionId) {
+        extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenCallerBtn">Ispeziona Flow Chiamante</button>`);
       }
       if (d.downloadUri) {
         extraActions.push(`<a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(d.downloadUri)}" target="_blank" rel="noopener noreferrer">Scarica Execution Data JSON ↗</a>`);
@@ -830,11 +836,29 @@
         ${rolesHtml}
       </div>
       ${extraActions.length ? `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">${extraActions.join('')}</div>` : ''}
+      <div id="entArchAnalysisBox" class="hidden" style="margin-bottom:14px;"></div>
       <details class="pd-raw">
         <summary>Payload JSON completo (${escapeHtml(typeLabel)})</summary>
         <pre class="json-pre">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
       </details>
     `;
+
+    if ($('entAnalyzeArchBtn')) {
+      $('entAnalyzeArchBtn').addEventListener('click', () => runArchitectDeepAnalysis(client, d, $('entArchAnalysisBox'), $('entAnalyzeArchBtn')));
+    }
+    if ($('entOpenCallerBtn') && d.invokingContext?.flow?.flowExecutionId) {
+      const callerId = d.invokingContext.flow.flowExecutionId;
+      $('entOpenCallerBtn').addEventListener('click', async () => {
+        $('entOpenCallerBtn').disabled = true;
+        $('entOpenCallerBtn').textContent = 'Caricamento...';
+        const callerInfo = await resolveEntityInfo(client, callerId, 'ARCHITECT');
+        if (callerInfo && callerInfo.raw) {
+          await openEntityCardModal(client, callerId, callerInfo);
+        } else {
+          $('entOpenCallerBtn').textContent = 'Non disponibile';
+        }
+      });
+    }
 
     if ($('entOpenPdBtn')) {
       const cid = (d.conversation && d.conversation.id) || d.conversationId || '';
@@ -853,6 +877,167 @@
           window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: fid } }));
         });
       }
+    }
+  }
+
+  function findEventErrorsInExecution(execArr, commonModuleCtx = null) {
+    const hits = [];
+    if (!Array.isArray(execArr)) return hits;
+
+    for (let i = 0; i < execArr.length; i++) {
+      const item = execArr[i];
+      if (!item || typeof item !== 'object') continue;
+
+      if (item.eventError) {
+        const errObj = item.eventError;
+        const execId = errObj.context && errObj.context.executionId;
+        let prevAction = null;
+        for (let j = i - 1; j >= 0; j--) {
+          const cand = execArr[j];
+          if (!cand || typeof cand !== 'object') continue;
+          const actKey = Object.keys(cand).find((k) => k.startsWith('action'));
+          if (actKey && cand[actKey]) {
+            const act = cand[actKey];
+            if (!execId || !act.executionId || act.executionId === execId) {
+              prevAction = { kind: actKey, data: act };
+              break;
+            }
+          }
+        }
+        hits.push({
+          eventError: errObj,
+          prevAction,
+          commonModule: commonModuleCtx,
+          trail: execArr.slice(Math.max(0, i - 6), i + 1)
+        });
+      }
+
+      if (item.actionCallCommonModule && Array.isArray(item.actionCallCommonModule.execution)) {
+        const cmInput = (item.actionCallCommonModule.inputData && item.actionCallCommonModule.inputData.commonModule) || {};
+        hits.push(...findEventErrorsInExecution(item.actionCallCommonModule.execution, cmInput));
+      }
+    }
+    return hits;
+  }
+
+  function findActionInFlowConfig(node, actionId, trackingId) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const el of node) {
+        const res = findActionInFlowConfig(el, actionId, trackingId);
+        if (res) return res;
+      }
+      return null;
+    }
+    if ((actionId && node.id === actionId) || (trackingId && node.trackingId === trackingId)) {
+      return node;
+    }
+    for (const k of Object.keys(node)) {
+      const res = findActionInFlowConfig(node[k], actionId, trackingId);
+      if (res) return res;
+    }
+    return null;
+  }
+
+  async function runArchitectDeepAnalysis(client, d, box, btn) {
+    btn.disabled = true;
+    btn.textContent = 'Analisi in corso...';
+    box.classList.remove('hidden');
+    box.innerHTML = '<div class="helper-text">Ricerca eventError, azione precedente e configurazione versione Flow...</div>';
+
+    try {
+      const errors = findEventErrorsInExecution(d.execution);
+      const chars = (d.executionInfo && d.executionInfo.characteristics) || {};
+      const flowId = (d.flow && d.flow.id) || d.flowId || '';
+      const flowVer = d.flowVersion || d.version || '';
+
+      // Confronto versioni su eventi già caricati in tabella
+      let versionStatsHtml = '';
+      if (flowId && opsState.events.length) {
+        const verCounts = {};
+        opsState.events.forEach((ev) => {
+          if ((ev.parentEntityId === flowId || ev.entityId === flowId) && ev.entityVersion) {
+            verCounts[ev.entityVersion] = (verCounts[ev.entityVersion] || 0) + 1;
+          }
+        });
+        const verEntries = Object.entries(verCounts).sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
+        if (verEntries.length) {
+          versionStatsHtml = `<div class="alert alert-info" style="margin-bottom:10px;"><span><strong>Impatto per versione (eventi caricati):</strong> ${verEntries.map(([v, c]) => `v${escapeHtml(v)}: <strong>${c}</strong>`).join(' · ')}</span></div>`;
+        }
+      }
+
+      const ioWarningHtml = chars.flowExecutionInputOutputs === false
+        ? '<div class="alert alert-warning" style="margin-bottom:10px;"><span><strong>Nota:</strong> <code>flowExecutionInputOutputs</code> è <code>false</code> su questa org: input/output dettagliati di Data Action e Common Module non sono loggati.</span></div>'
+        : '';
+
+      if (!errors.length) {
+        box.innerHTML = `${ioWarningHtml}${versionStatsHtml}<div class="empty-state">Nessun <code>eventError</code> trovato in <code>data.flow.execution</code>.</div>`;
+        return;
+      }
+
+      const cfgCache = {};
+      const cardsHtml = [];
+
+      for (let idx = 0; idx < errors.length; idx++) {
+        const hit = errors[idx];
+        const ctx = hit.eventError.context || {};
+        const prev = hit.prevAction;
+        const actionId = prev && prev.data ? prev.data.actionId : '';
+        const trackingId = prev && prev.data ? prev.data.trackingId : '';
+
+        const targetFlowId = (hit.commonModule && (hit.commonModule.flowId || hit.commonModule.id)) || flowId;
+        const targetVer = (hit.commonModule && (hit.commonModule.flowVersion || hit.commonModule.version)) || flowVer;
+
+        let matchedCfg = null;
+        if (targetFlowId && targetVer && (actionId || trackingId)) {
+          const cKey = `${targetFlowId}_${targetVer}`;
+          if (!cfgCache[cKey]) {
+            try {
+              cfgCache[cKey] = await window.MultiClientApp.clientApiFetchFor(
+                client,
+                `/api/v2/flows/${encodeURIComponent(targetFlowId)}/versions/${encodeURIComponent(targetVer)}/configuration`
+              );
+            } catch {
+              cfgCache[cKey] = null;
+            }
+          }
+          if (cfgCache[cKey]) {
+            matchedCfg = findActionInFlowConfig(cfgCache[cKey], actionId, trackingId);
+          }
+        }
+
+        const trailSummary = hit.trail.map((step) => {
+          const sk = Object.keys(step).find((k) => k !== 'dateTime') || 'step';
+          const sv = step[sk] || {};
+          const vars = sv.outputVariables ? ` outputVariables=${JSON.stringify(sv.outputVariables)}` : '';
+          return `${sk}${sv.actionName ? ` (${sv.actionName})` : ''}${vars}`;
+        }).join('\n');
+
+        cardsHtml.push(`
+          <div class="admin-form-box" style="margin-bottom:10px;">
+            <div style="font-weight:700; margin-bottom:8px;">Errore #${idx + 1}${hit.commonModule ? ` (dentro CommonModule ${escapeHtml(hit.commonModule.flowName || hit.commonModule.flowId || '')})` : ''}</div>
+            <div class="detail-kv-grid" style="margin-bottom:8px;">
+              <div class="detail-kv"><span>Reason</span><div class="mono">${escapeHtml(ctx.reason || hit.eventError.message || '—')}</div></div>
+              <div class="detail-kv"><span>Setting / Parameter</span><div class="mono">${escapeHtml([ctx.settingName, ctx.parameter].filter(Boolean).join(' · ') || '—')}</div></div>
+              <div class="detail-kv"><span>Azione precedente</span><div>${escapeHtml(prev ? `${prev.kind}${prev.data.actionName ? ` (${prev.data.actionName})` : ''}` : '—')}</div></div>
+              <div class="detail-kv"><span>Action ID / Tracking ID</span><div class="mono">${escapeHtml([actionId, trackingId].filter(Boolean).join(' / ') || '—')}</div></div>
+              ${matchedCfg ? `<div class="detail-kv"><span>Azione in Config (v${escapeHtml(targetVer)})</span><div><strong>${escapeHtml(matchedCfg.name || '—')}</strong> (${escapeHtml(matchedCfg.__type || '—')})</div></div>` : ''}
+              ${matchedCfg && matchedCfg.expression && matchedCfg.expression.text ? `<div class="detail-kv" style="grid-column:1 / -1;"><span>Espressione esatta</span><div class="mono">${escapeHtml(matchedCfg.expression.text)}</div></div>` : ''}
+            </div>
+            <details class="pd-raw">
+              <summary>Traccia esecuzione prima dell'errore (${hit.trail.length} step)</summary>
+              <pre class="json-pre">${escapeHtml(trailSummary)}</pre>
+            </details>
+          </div>
+        `);
+      }
+
+      box.innerHTML = `${ioWarningHtml}${versionStatsHtml}${cardsHtml.join('')}`;
+    } catch (err) {
+      box.innerHTML = `<div class="alert alert-error"><span>Errore analisi Architect: ${escapeHtml(err.message)}</span></div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Analizza Errore Architect';
     }
   }
 
