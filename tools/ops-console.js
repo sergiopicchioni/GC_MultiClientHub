@@ -650,6 +650,7 @@
       ScheduleGroup: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedulegroups/${idEnc}`).then((d) => ({ type: 'ScheduleGroup', name: d.name, raw: d })),
       Prompt: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/prompts/${idEnc}`).then((d) => ({ type: 'Prompt', name: d.name, raw: d })),
       Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name, raw: d })),
+      Trigger: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/processautomation/triggers/${idEnc}`).then((d) => ({ type: 'Trigger', name: d.name, raw: d })),
       Conversation: async () => {
         try {
           const d = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${idEnc}`);
@@ -665,10 +666,11 @@
     };
 
     const h = String(hint || '').toUpperCase();
-    let order = ['OAuthClient', 'User', 'Integration', 'DataAction', 'Flow', 'Datatable', 'Queue'];
-    if (h.includes('ARCHITECT')) order = ['FlowInstance', 'Flow', 'Datatable', 'Schedule', 'ScheduleGroup', 'Prompt', 'DataAction', 'Integration', 'Queue', 'Conversation'];
+    let order = ['OAuthClient', 'User', 'Integration', 'DataAction', 'Flow', 'Datatable', 'Queue', 'Trigger'];
+    if (h.includes('TRIGGER') || h.includes('ORCHESTRATION')) order = ['Trigger', 'Conversation', 'Flow', 'OAuthClient', 'User'];
+    else if (h.includes('ARCHITECT')) order = ['FlowInstance', 'Flow', 'Datatable', 'Schedule', 'ScheduleGroup', 'Prompt', 'DataAction', 'Integration', 'Queue', 'Conversation'];
     else if (h.includes('INTEGRATION') || h.includes('DATA_ACTION')) order = ['Integration', 'DataAction', 'OAuthClient'];
-    else if (h.includes('LIMIT') || h.includes('PLATFORM.API') || h.includes('ORG.APP')) order = ['OAuthClient', 'User', 'Integration', 'DataAction'];
+    else if (h.includes('LIMIT') || h.includes('PLATFORM.API') || h.includes('ORG.APP')) order = ['OAuthClient', 'User', 'Trigger', 'Integration', 'DataAction', 'Conversation'];
     else if (h.includes('TELEPHONY')) order = ['Queue', 'User', 'Flow', 'Conversation'];
 
     let found = null;
@@ -812,6 +814,13 @@
       if (startDt) kvItems.push(['Inizio Esecuzione', fmtDate(startDt)]);
       if (endDt) kvItems.push(['Fine Esecuzione', fmtDate(endDt)]);
       if (exitReason) kvItems.push(['Exit Reason', exitReason]);
+    } else if (info.type === 'Trigger') {
+      kvItems.push(['Topic', d.topicName || '—']);
+      kvItems.push(['Abilitato', d.enabled !== undefined ? String(d.enabled) : '—']);
+      if (d.target) {
+        kvItems.push(['Target', `${d.target.type || '—'} (${d.target.id || '—'})`]);
+      }
+      if (d.delayBySeconds != null) kvItems.push(['Delay (s)', String(d.delayBySeconds)]);
     } else {
       if (d.division) kvItems.push(['Division', d.division.name || d.division.id || '—']);
       if (d.type) kvItems.push(['Sottotipo', d.type]);
