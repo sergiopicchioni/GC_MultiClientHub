@@ -1556,10 +1556,12 @@
 
     window.addEventListener('mc:open-audit', (e) => {
       const guid = e.detail && e.detail.guid;
-      if (!guid) return;
-      $('objectTypeSelect').value = 'DirectGuid';
+      const query = e.detail && e.detail.query;
+      const typeId = (e.detail && e.detail.typeId) || 'DirectGuid';
+      if (!guid && !query) return;
+      $('objectTypeSelect').value = guid ? 'DirectGuid' : typeId;
       updateObjectTypeHint();
-      $('objectNameInput').value = guid;
+      $('objectNameInput').value = guid || query;
       window.MultiClientApp.switchTab('tab-audit');
       $('objectSearchForm').dispatchEvent(new Event('submit', { cancelable: true }));
     });

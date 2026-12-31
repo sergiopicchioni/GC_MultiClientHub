@@ -439,7 +439,14 @@
     const entityVersion = ev.entityVersion || '';
     const entityName = ev.entityName || ev.entity?.name || '';
     const timestamp = ev.timestamp || ev.eventDate || ev.dateCreated || '';
-    const message = ev.errorMessage || ev.message || ev.detail || '';
+    const messageParts = [];
+    if (ev.errorCode) messageParts.push(ev.errorCode);
+    if (ev.currentValue !== undefined && ev.currentValue !== null && ev.currentValue !== '') {
+      messageParts.push(`valore: ${ev.currentValue}`);
+    }
+    const baseMsg = ev.errorMessage || ev.message || ev.detail || '';
+    if (baseMsg) messageParts.push(baseMsg);
+    const message = messageParts.join(' · ');
 
     return {
       defId,
@@ -452,6 +459,8 @@
       parentEntityId: UUID_RE.test(parentEntityId) ? parentEntityId : '',
       entityVersion,
       entityName,
+      currentValue: ev.currentValue != null ? String(ev.currentValue) : '',
+      errorCode: ev.errorCode || '',
       timestamp,
       message,
       raw: ev
@@ -1362,6 +1371,7 @@
         <div class="detail-kv"><span>Timestamp</span><div>${escapeHtml(fmtDate(meta.timestamp))}</div></div>
         <div class="detail-kv"><span>Entity Name / ID</span><div>${escapeHtml(meta.entityName || '—')} <span class="mono">${escapeHtml(meta.entityId || '')}</span></div></div>
         ${meta.parentEntityId ? `<div class="detail-kv"><span>Parent Entity ID${meta.entityVersion ? ` (v${escapeHtml(meta.entityVersion)})` : ''}</span><div class="mono">${escapeHtml(meta.parentEntityId)}</div></div>` : ''}
+        ${meta.errorCode || meta.currentValue ? `<div class="detail-kv"><span>Error Code / Current Value</span><div class="mono">${escapeHtml([meta.errorCode, meta.currentValue ? `valore: ${meta.currentValue}` : ''].filter(Boolean).join(' · '))}</div></div>` : ''}
         <div class="detail-kv"><span>Conversation ID</span><div class="mono">${escapeHtml(meta.convId || '—')}</div></div>
       </div>
       ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
@@ -1497,6 +1507,16 @@
             window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: auditGuid } }));
           });
           grp.appendChild(btnAudit);
+        } else if (m.currentValue) {
+          const btnAuditName = document.createElement('button');
+          btnAuditName.type = 'button';
+          btnAuditName.className = 'gc-btn gc-btn-secondary btn-xs';
+          btnAuditName.textContent = `Audit "${m.currentValue}"`;
+          btnAuditName.title = 'Cerca questo nome in Audit Explorer (es. oggetto rinominato o eliminato)';
+          btnAuditName.addEventListener('click', () => {
+            window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { query: m.currentValue, typeId: 'Queue' } }));
+          });
+          grp.appendChild(btnAuditName);
         }
 
         if (isLimitEvent(m)) {
