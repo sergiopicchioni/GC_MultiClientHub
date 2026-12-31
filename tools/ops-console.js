@@ -619,42 +619,36 @@
     return found;
   }
 
-  async function resolveMissingEntityNames(client, eventsMeta) {
-    const missing = [];
-    const seen = new Set();
-
+  function applyCachedEntityNames(client, eventsMeta) {
+    const cache = client && opsState.entityCacheByClient[client.key];
     eventsMeta.forEach((m) => {
       if (!m.entityId || m.entityName) return;
       if (m.convId && m.entityId.toLowerCase() === m.convId.toLowerCase()) {
         m.entityName = 'Conversation';
         return;
       }
-      if (!seen.has(m.entityId)) {
-        seen.add(m.entityId);
-        missing.push({ entityId: m.entityId, hint: `${m.defId} ${m.category}` });
-      }
-    });
-
-    const targets = missing.slice(0, 60);
-    let idx = 0;
-    const CONC = Math.min(5, targets.length);
-    await Promise.all(Array.from({ length: CONC }, async () => {
-      while (idx < targets.length) {
-        const item = targets[idx++];
-        await resolveEntityInfo(client, item.entityId, item.hint);
-      }
-    }));
-
-    const cache = opsState.entityCacheByClient[client.key];
-    if (!cache) return;
-    eventsMeta.forEach((m) => {
-      if (!m.entityName && m.entityId && cache.has(m.entityId)) {
+      if (cache && cache.has(m.entityId)) {
         const info = cache.get(m.entityId);
-        if (info && info.name) {
-          m.entityName = `[${info.type}] ${info.name}`;
-        }
+        if (info && info.name) m.entityName = `[${info.type}] ${info.name}`;
       }
     });
+  }
+
+  async function resolveSingleRowEntity(client, meta, btnEl) {
+    if (!client || !meta || !meta.entityId) return;
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = '...';
+    }
+    const info = await resolveEntityInfo(client, meta.entityId, `${meta.defId} ${meta.category}`);
+    if (info && info.name) {
+      meta.entityName = `[${info.type}] ${info.name}`;
+      applyCachedEntityNames(client, opsState.events);
+      applyFiltersAndRender();
+    } else if (btnEl) {
+      btnEl.textContent = 'Non trovato';
+      btnEl.disabled = true;
+    }
   }
 
   function isLimitEvent(meta) {
@@ -736,20 +730,23 @@
           return;
         }
 
-        const uniqueIds = Array.from(new Set(results.map((r) => r.group && r.group.entityId).filter((id) => UUID_RE.test(id))));
-        await Promise.all(uniqueIds.slice(0, 25).map((id) => resolveEntityInfo(client, id, `LIMIT ${meta.entityName || ''}`)));
         const cache = opsState.entityCacheByClient[client.key];
 
-        const rowsHtml = results.map((r) => {
+        const rowsHtml = results.map((r, idx) => {
           const g = r.group || {};
           const stats = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => {
             const st = m.stats || {};
             return st.count != null ? `count: ${st.count}${st.max != null ? ` (max: ${st.max})` : ''}` : JSON.stringify(st);
           })).join(' · ');
           const resolved = (g.entityId && cache && cache.get(g.entityId)) || null;
-          const entityCell = resolved && resolved.name
-            ? `<div><strong>[${escapeHtml(resolved.type)}] ${escapeHtml(resolved.name)}</strong></div><div class="date-sub mono">${escapeHtml(g.entityId)}</div>`
-            : `<span class="mono">${escapeHtml(g.entityId || '—')}</span>`;
+          let entityCell;
+          if (resolved && resolved.name) {
+            entityCell = `<div><strong>[${escapeHtml(resolved.type)}] ${escapeHtml(resolved.name)}</strong></div><div class="date-sub mono">${escapeHtml(g.entityId)}</div>`;
+          } else if (UUID_RE.test(g.entityId || '')) {
+            entityCell = `<div class="rl-ent-cell" data-rl-idx="${idx}"><span class="mono">${escapeHtml(g.entityId)}</span> <button type="button" class="gc-btn gc-btn-secondary btn-xs rl-resolve-btn" data-rl-id="${escapeHtml(g.entityId)}">Risolvi ID</button></div>`;
+          } else {
+            entityCell = `<span class="mono">${escapeHtml(g.entityId || '—')}</span>`;
+          }
           return `
             <tr>
               <td class="mono">${escapeHtml(g.namespace || '—')}</td>
@@ -783,6 +780,21 @@
             <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
           </details>
         `;
+
+        box.querySelectorAll('.rl-resolve-btn').forEach((resolveBtn) => {
+          resolveBtn.addEventListener('click', async () => {
+            const eid = resolveBtn.dataset.rlId;
+            resolveBtn.disabled = true;
+            resolveBtn.textContent = '...';
+            const info = await resolveEntityInfo(client, eid, `LIMIT ${meta.entityName || ''}`);
+            if (info && info.name) {
+              const cell = resolveBtn.closest('.rl-ent-cell');
+              cell.innerHTML = `<div><strong>[${escapeHtml(info.type)}] ${escapeHtml(info.name)}</strong></div><div class="date-sub mono">${escapeHtml(eid)}</div>`;
+            } else {
+              resolveBtn.textContent = 'Non trovato';
+            }
+          });
+        });
       } catch (err) {
         box.innerHTML = `<div class="alert alert-error"><span>${escapeHtml(err.message)}</span></div>`;
       } finally {
@@ -855,8 +867,8 @@
             <div class="ops-code-cell"></div>
             <div class="date-sub">${escapeHtml(m.category)}${m.severity ? ` · ${escapeHtml(m.severity)}` : ''}</div>
           </td>
-          <td>
-            <div>${escapeHtml(m.entityName || '—')}</div>
+          <td class="ops-ent-cell">
+            <div class="ops-ent-name">${escapeHtml(m.entityName || '—')}</div>
             <div class="date-sub mono">${escapeHtml(m.entityId || m.convId || '')}</div>
           </td>
           <td><div class="helper-text" style="color:inherit;">${escapeHtml(msgText.length > 140 ? msgText.slice(0, 140) + '…' : (msgText || m.title))}</div></td>
@@ -882,6 +894,16 @@
           docLink.title = `Apri documentazione ${m.defId} su Event Catalog`;
           docLink.textContent = '↗';
           codeCell.appendChild(docLink);
+        }
+
+        if (!m.entityName && m.entityId) {
+          const resBtn = document.createElement('button');
+          resBtn.type = 'button';
+          resBtn.className = 'gc-btn gc-btn-secondary btn-xs';
+          resBtn.style.marginTop = '4px';
+          resBtn.textContent = 'Risolvi ID';
+          resBtn.addEventListener('click', () => resolveSingleRowEntity(window.MultiClientApp.getActiveClient(), m, resBtn));
+          tr.querySelector('.ops-ent-cell').appendChild(resBtn);
         }
 
         const grp = tr.querySelector('.action-group');
@@ -1004,6 +1026,16 @@
           codeCell.appendChild(docLink);
         }
 
+        if (!m.entityName && m.entityId) {
+          const resBtn = document.createElement('button');
+          resBtn.type = 'button';
+          resBtn.className = 'gc-btn gc-btn-secondary btn-xs';
+          resBtn.style.marginTop = '4px';
+          resBtn.textContent = 'Risolvi ID';
+          resBtn.addEventListener('click', () => resolveSingleRowEntity(window.MultiClientApp.getActiveClient(), m, resBtn));
+          tr.querySelector('.ops-ent-cell').appendChild(resBtn);
+        }
+
         const grp = tr.querySelector('.action-group');
         const btnFilter = document.createElement('button');
         btnFilter.type = 'button';
@@ -1065,9 +1097,7 @@
       opsState.activeClientKey = client.key;
       opsState.lastInterval = interval;
       opsState.events = rawEvents.map((ev) => extractEventMeta(ev, defsMap));
-
-      setStatus(`Risoluzione entityId senza nome (${opsState.events.length} eventi)...`, 'busy');
-      await resolveMissingEntityNames(client, opsState.events);
+      applyCachedEntityNames(client, opsState.events);
 
       populateCategories(opsState.events);
       $('opsResultSubtitle').textContent = `Cliente: ${client.clientName} (${client.region}) · Finestra: ${$('opsPeriodSel').selectedOptions[0].textContent}`;
