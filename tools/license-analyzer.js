@@ -247,7 +247,7 @@
   }
 
   async function runAnalysis() {
-    const client = window.MultiClientApp.getSelectedClient();
+    const client = window.MultiClientApp.getActiveClient();
     if (!client) {
       setStatus('Seleziona e connetti un cliente prima di avviare l\'analisi.', 'err');
       return;
@@ -601,7 +601,7 @@
   }
 
   function buildComputePayload() {
-    const client = window.MultiClientApp.getSelectedClient();
+    const client = window.MultiClientApp.getActiveClient();
     const key = client ? client.key : state.activeClientKey;
     const cached = state.cacheByClient[key];
     if (!cached) return null;
