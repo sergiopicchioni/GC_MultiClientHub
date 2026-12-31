@@ -435,6 +435,8 @@
     const severity = def.severity || ev.severity || '';
     const convId = ev.conversationId || ev.conversation?.id || (ev.entityType === 'Conversation' ? ev.entityId : '') || '';
     const entityId = ev.entityId || ev.entity?.id || '';
+    const parentEntityId = ev.parentEntityId || ev.parentEntity?.id || '';
+    const entityVersion = ev.entityVersion || '';
     const entityName = ev.entityName || ev.entity?.name || '';
     const timestamp = ev.timestamp || ev.eventDate || ev.dateCreated || '';
     const message = ev.errorMessage || ev.message || ev.detail || '';
@@ -447,6 +449,8 @@
       severity,
       convId: UUID_RE.test(convId) ? convId : '',
       entityId: UUID_RE.test(entityId) ? entityId : '',
+      parentEntityId: UUID_RE.test(parentEntityId) ? parentEntityId : '',
+      entityVersion,
       entityName,
       timestamp,
       message,
@@ -775,16 +779,28 @@
   }
 
   async function resolveSingleRowEntity(client, meta, btnEl) {
-    if (!client || !meta || !meta.entityId) return;
+    if (!client || !meta || (!meta.entityId && !meta.parentEntityId)) return;
     if (btnEl) {
       btnEl.disabled = true;
       btnEl.textContent = '...';
     }
-    const info = await resolveEntityInfo(client, meta.entityId, `${meta.defId} ${meta.category} ${meta.entityName || ''}`);
+    const hint = `${meta.defId} ${meta.category} ${meta.entityName || ''}`;
+    let targetId = meta.entityId;
+    let info = targetId ? await resolveEntityInfo(client, targetId, hint) : null;
+
+    // Se FlowInstance scaduta (404) ma presente parentEntityId (es. Flow ID), risolvi il parent
+    if ((!info || !info.name) && meta.parentEntityId) {
+      targetId = meta.parentEntityId;
+      info = await resolveEntityInfo(client, targetId, hint);
+    }
+
     if (info && info.name) {
+      if (targetId === meta.parentEntityId && meta.entityId) {
+        opsState.entityCacheByClient[client.key].set(meta.entityId, info);
+      }
       applyCachedEntityNames(client, opsState.events);
       applyFiltersAndRender();
-      await openEntityCardModal(client, meta.entityId, info);
+      await openEntityCardModal(client, targetId, info);
     } else if (btnEl) {
       btnEl.textContent = 'Non trovato';
       btnEl.disabled = true;
@@ -958,6 +974,7 @@
         <div class="detail-kv"><span>Categoria / Severità</span><div>${escapeHtml(meta.category || '—')}${meta.severity ? ` · ${escapeHtml(meta.severity)}` : ''}</div></div>
         <div class="detail-kv"><span>Timestamp</span><div>${escapeHtml(fmtDate(meta.timestamp))}</div></div>
         <div class="detail-kv"><span>Entity Name / ID</span><div>${escapeHtml(meta.entityName || '—')} <span class="mono">${escapeHtml(meta.entityId || '')}</span></div></div>
+        ${meta.parentEntityId ? `<div class="detail-kv"><span>Parent Entity ID${meta.entityVersion ? ` (v${escapeHtml(meta.entityVersion)})` : ''}</span><div class="mono">${escapeHtml(meta.parentEntityId)}</div></div>` : ''}
         <div class="detail-kv"><span>Conversation ID</span><div class="mono">${escapeHtml(meta.convId || '—')}</div></div>
       </div>
       ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
@@ -1008,8 +1025,9 @@
             <div class="date-sub">${escapeHtml(m.category)}${m.severity ? ` · ${escapeHtml(m.severity)}` : ''}</div>
           </td>
           <td class="ops-ent-cell">
-            <div class="ops-ent-name">${escapeHtml(m.entityName || '—')}</div>
+            <div class="ops-ent-name">${escapeHtml(m.entityName || '—')}${m.entityVersion ? ` <span class="date-sub">v${escapeHtml(m.entityVersion)}</span>` : ''}</div>
             <div class="date-sub mono">${escapeHtml(m.entityId || m.convId || '')}</div>
+            ${m.parentEntityId ? `<div class="date-sub mono">parent: ${escapeHtml(m.parentEntityId)}</div>` : ''}
           </td>
           <td><div class="helper-text" style="color:inherit;">${escapeHtml(msgText.length > 140 ? msgText.slice(0, 140) + '…' : (msgText || m.title))}</div></td>
           <td style="text-align: right;">
@@ -1070,13 +1088,14 @@
           });
           grp.appendChild(btnPd);
         }
-        if (m.entityId && m.entityId !== m.convId) {
+        const auditGuid = m.parentEntityId || (m.entityId && m.entityId !== m.convId ? m.entityId : '');
+        if (auditGuid) {
           const btnAudit = document.createElement('button');
           btnAudit.type = 'button';
           btnAudit.className = 'gc-btn gc-btn-secondary btn-xs';
-          btnAudit.textContent = 'Audit';
+          btnAudit.textContent = m.parentEntityId ? 'Audit Flow' : 'Audit';
           btnAudit.addEventListener('click', () => {
-            window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: m.entityId } }));
+            window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: auditGuid } }));
           });
           grp.appendChild(btnAudit);
         }
