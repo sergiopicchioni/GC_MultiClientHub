@@ -29,7 +29,10 @@
     queueMap: {},
     wrapupMap: {},
     baseline: null,
-    diffTarget: null
+    diffTarget: null,
+    journeyView: 'step',
+    selectedParticipantId: null,
+    overwriteMap: {}
   };
 
   function $(id) {
@@ -123,22 +126,89 @@
         (p[mediaListKey] || []).forEach((m) => {
           if (!firstDirection && m.direction) firstDirection = m.direction;
           const mWrap = m.wrapup || {};
+          const mSegments = [];
+          const mDisc = m.disconnectType || pDisconnect;
+          const wCode = mWrap.code || wrapup.code || '';
+          const wName = mWrap.name || wrapup.name || '';
+          const wNote = mWrap.notes || wrapup.notes || '';
+          const wTags = mWrap.tags || wrapup.tags || [];
+
+          if (p.startTime && m.connectedTime && new Date(m.connectedTime) > new Date(p.startTime)) {
+            mSegments.push({
+              segmentType: 'alert',
+              segmentStart: p.startTime,
+              segmentEnd: m.connectedTime,
+              queueId: pQueueId
+            });
+          }
+
+          if (m.startHoldTime && m.endHoldTime) {
+            mSegments.push({
+              segmentType: 'interact',
+              segmentStart: m.connectedTime || p.startTime,
+              segmentEnd: m.startHoldTime,
+              queueId: pQueueId
+            });
+            mSegments.push({
+              segmentType: 'hold',
+              segmentStart: m.startHoldTime,
+              segmentEnd: m.endHoldTime,
+              queueId: pQueueId
+            });
+            mSegments.push({
+              segmentType: 'interact',
+              segmentStart: m.endHoldTime,
+              segmentEnd: m.disconnectedTime || p.endTime,
+              queueId: pQueueId,
+              disconnectType: mDisc,
+              wrapUpCode: wCode,
+              wrapUpName: wName,
+              wrapUpNote: wNote,
+              wrapUpTags: wTags
+            });
+          } else {
+            mSegments.push({
+              segmentType: p.purpose === 'ivr' ? 'ivr' : (p.purpose === 'acd' ? 'acd' : 'interact'),
+              segmentStart: m.connectedTime || m.startHoldTime || p.startTime,
+              segmentEnd: m.disconnectedTime || p.endTime,
+              queueId: pQueueId,
+              disconnectType: mDisc,
+              wrapUpCode: wCode,
+              wrapUpName: wName,
+              wrapUpNote: wNote,
+              wrapUpTags: wTags
+            });
+          }
+
+          if (wrapup.endTime && wrapup.durationSeconds) {
+            const wEndMs = new Date(wrapup.endTime).getTime();
+            if (!isNaN(wEndMs)) {
+              mSegments.push({
+                segmentType: 'wrapup',
+                segmentStart: new Date(wEndMs - wrapup.durationSeconds * 1000).toISOString(),
+                segmentEnd: wrapup.endTime,
+                queueId: pQueueId,
+                wrapUpCode: wCode,
+                wrapUpName: wName,
+                wrapUpNote: wNote,
+                wrapUpTags: wTags
+              });
+            }
+          }
+
+          const flowObj = m.flow || p.flow || null;
           sessions.push({
             mediaType: mediaListKey.replace(/s$/, ''),
             direction: m.direction || '',
             ani: m.self && m.self.addressNormalized ? m.self.addressNormalized : (p.ani || ''),
             dnis: m.other && m.other.addressNormalized ? m.other.addressNormalized : (p.dnis || ''),
             remote: (m.other && (m.other.name || m.other.addressDisplayable)) || '',
-            segments: [{
-              segmentStart: m.connectedTime || m.startHoldTime || p.startTime,
-              segmentEnd: m.disconnectedTime || p.endTime,
-              queueId: pQueueId,
-              disconnectType: m.disconnectType || pDisconnect,
-              wrapUpCode: mWrap.code || wrapup.code || '',
-              wrapUpName: mWrap.name || wrapup.name || '',
-              wrapUpNote: mWrap.notes || wrapup.notes || '',
-              wrapUpTags: mWrap.tags || wrapup.tags || []
-            }]
+            flow: flowObj ? {
+              flowId: flowObj.flowId || flowObj.id || '',
+              flowName: flowObj.flowName || flowObj.name || '',
+              flowType: flowObj.flowType || flowObj.type || ''
+            } : undefined,
+            segments: mSegments
           });
         });
       });
@@ -770,15 +840,33 @@
     const only = $('pdOnlyWithData').checked;
     const view = $('pdViewSel').value;
     const parts = conv.participants || [];
+    const selectedId = pdState.selectedParticipantId;
+
+    if (selectedId) {
+      const selP = parts.find((p, i) => (p.participantId || String(i + 1)) === selectedId);
+      const selName = selP ? participantDisplayName(selP, String(conv.originatingDirection || '').toLowerCase()) : selectedId;
+      const clearBtn = el('button', { type: 'button', title: 'Rimuovi filtro partecipante', 'aria-label': 'Rimuovi filtro partecipante', text: '×' });
+      clearBtn.addEventListener('click', () => {
+        pdState.selectedParticipantId = null;
+        renderJourneyStrip(conv);
+        renderParticipants();
+      });
+      box.appendChild(el('div', { class: 'pd-filter-pill' }, [
+        el('span', { text: `Filtro partecipante: ${selName}` }),
+        clearBtn
+      ]));
+    }
 
     const rows = [];
     let shown = 0;
 
-    parts.forEach((p) => {
+    parts.forEach((p, idx) => {
+      const pid = p.participantId || String(idx + 1);
       const all = attrEntries(p);
       const entries = all.filter(([k, v]) => matches(k, v, term));
       if (only && all.length === 0) return;
       if (term && entries.length === 0) return;
+      if (view === 'table' && selectedId && pid !== selectedId) return;
       shown++;
 
       const label = p.participantName || purposeLabel(p.purpose);
@@ -791,6 +879,15 @@
         el('span', { class: 'pd-pname', text: p.participantName || '(senza nome)' }),
         el('span', { class: 'pd-spacer' })
       ]);
+
+      const overwrites = pdState.overwriteMap[pid] || [];
+      if (overwrites.length) {
+        head.appendChild(el('span', {
+          class: 'pd-jbadge overwrite',
+          title: `Chiavi sovrascritte: ${overwrites.join(', ')}`,
+          text: `⚠ ${overwrites.length} overwrite`
+        }));
+      }
 
       if (all.length) {
         const copyBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-sm', text: 'Copia attributi' });
@@ -814,7 +911,11 @@
       }
       appendSessionMeta(meta, p);
 
-      const card = el('div', { class: 'pd-card', id: `pd-card-${p.participantId || shown}` }, [head, meta]);
+      const isSelectedCard = selectedId && pid === selectedId;
+      const card = el('div', {
+        class: `pd-card${isSelectedCard ? ' is-highlighted' : ''}`,
+        id: `pd-card-${pid}`
+      }, [head, meta]);
 
       if (entries.length) {
         const tbody = el('tbody');
@@ -854,7 +955,7 @@
           tbody
         ]));
       } else {
-        box.appendChild(el('div', { class: 'pd-empty', text: term ? 'Nessun attributo corrisponde al filtro.' : 'Nessun participant data in questa conversazione.' }));
+        box.appendChild(el('div', { class: 'pd-empty', text: term || selectedId ? 'Nessun attributo corrisponde al filtro.' : 'Nessun participant data in questa conversazione.' }));
       }
     } else if (!shown) {
       box.appendChild(el('div', { class: 'pd-empty', text: term ? 'Nessun partecipante corrisponde al filtro.' : 'Nessun partecipante da mostrare.' }));
@@ -864,7 +965,11 @@
   function renderResult() {
     const conv = pdState.conversation;
     const client = window.MultiClientApp.getActiveClient();
+    pdState.selectedParticipantId = null;
+    pdState.overwriteMap = computeOverwrites(conv);
+
     $('pdSourceLabel').textContent = `Fonte: ${pdState.source} · Cliente: ${client ? client.clientName : '—'}`;
+    if ($('pdOpenOpsBtn')) $('pdOpenOpsBtn').textContent = 'Ops (±5m) ↗';
     if (client && client.region) {
       $('pdOpenGenesysLink').href = `https://apps.${client.region}/directory/#/engage/admin/interactions/${encodeURIComponent(conv.conversationId)}`;
       $('pdOpenGenesysLink').classList.remove('hidden');
@@ -882,30 +987,136 @@
   }
 
   // =========================================================================
-  // MINI-TIMELINE PERCORSO CHIAMATA (CALL JOURNEY STRIP)
+  // MINI-TIMELINE PERCORSO CHIAMATA (STEP & GANTT) + OVERWRITE DETECTION
   // =========================================================================
+  function fmtOffset(deltaMs) {
+    if (deltaMs == null || isNaN(deltaMs) || deltaMs < 0) return '+00:00';
+    const s = Math.floor(deltaMs / 1000);
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `+${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
+  function fmtAbsTime(ms) {
+    if (!ms || isNaN(ms)) return '—';
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  }
+
+  function disconnectTier(reason) {
+    if (!reason) return '';
+    const r = String(reason).toLowerCase().replace(/[\s_-]+/g, '');
+    if (['error', 'system', 'uncallable', 'spam', 'transportfailure', 'transport.failure'].includes(r) || r.includes('error') || r.includes('failure')) {
+      return 'disc-err';
+    }
+    if (['timeout', 'noanswer', 'transfernoanswer', 'noanswertransfer', 'notavailabletransfer'].includes(r)) {
+      return 'disc-warn';
+    }
+    return 'disc-neutral';
+  }
+
+  function computeOverwrites(conv) {
+    const parts = (conv.participants || []).map((p, idx) => {
+      const range = participantRange(p);
+      const startMs = range.start ? new Date(range.start).getTime() : Number.MAX_SAFE_INTEGER;
+      return { p, pid: p.participantId || String(idx + 1), startMs: isNaN(startMs) ? Number.MAX_SAFE_INTEGER : startMs, idx };
+    });
+    parts.sort((a, b) => a.startMs - b.startMs || a.idx - b.idx);
+
+    const seen = {};
+    const result = {};
+    parts.forEach(({ p, pid }) => {
+      const attrs = p.attributes || {};
+      const changed = [];
+      Object.keys(attrs).forEach((k) => {
+        const val = attrs[k] == null ? '' : String(attrs[k]);
+        if (Object.prototype.hasOwnProperty.call(seen, k) && seen[k] !== val) {
+          changed.push(k);
+        }
+        seen[k] = val;
+      });
+      result[pid] = changed;
+    });
+    return result;
+  }
+
+  function collectSegmentsForParticipant(p) {
+    const segs = [];
+    const totals = { alert: 0, interact: 0, hold: 0, wrapup: 0 };
+    (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
+      const st = seg.segmentStart ? new Date(seg.segmentStart).getTime() : NaN;
+      const en = seg.segmentEnd ? new Date(seg.segmentEnd).getTime() : NaN;
+      const type = String(seg.segmentType || '').toLowerCase();
+      if (!isNaN(st) && !isNaN(en) && en >= st) {
+        const dur = en - st;
+        if (type === 'alert') totals.alert += dur;
+        else if (type === 'interact') totals.interact += dur;
+        else if (type === 'hold') totals.hold += dur;
+        else if (type === 'wrapup') totals.wrapup += dur;
+      }
+      segs.push({
+        type: ['alert', 'interact', 'hold', 'wrapup', 'ivr', 'workflow', 'acd'].includes(type) ? type : 'other',
+        startMs: st,
+        endMs: en
+      });
+    }));
+
+    const breakdownParts = [];
+    if (totals.alert > 0) breakdownParts.push(`Alert ${fmtDuration(totals.alert)}`);
+    if (totals.interact > 0) breakdownParts.push(`Talk ${fmtDuration(totals.interact)}`);
+    if (totals.hold > 0) breakdownParts.push(`Hold ${fmtDuration(totals.hold)}`);
+    if (totals.wrapup > 0) breakdownParts.push(`ACW ${fmtDuration(totals.wrapup)}`);
+
+    return { segs, breakdown: breakdownParts.join(' · ') };
+  }
+
+  function toggleParticipantFilter(pid) {
+    const conv = pdState.conversation;
+    if (!conv) return;
+    const wasSelected = pdState.selectedParticipantId === pid;
+    pdState.selectedParticipantId = wasSelected ? null : pid;
+    renderJourneyStrip(conv);
+    renderParticipants();
+
+    if (!wasSelected && $('pdViewSel').value === 'cards') {
+      const target = document.getElementById(`pd-card-${pid}`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }
+
   function renderJourneyStrip(conv) {
     const strip = $('pdJourneyStrip');
     if (!strip) return;
     strip.textContent = '';
 
     const parts = conv.participants || [];
-    const steps = [];
+    if (!parts.length) {
+      strip.classList.add('hidden');
+      return;
+    }
 
-    parts.forEach((p, idx) => {
+    let minStart = conv.conversationStart ? new Date(conv.conversationStart).getTime() : NaN;
+    let maxEnd = conv.conversationEnd ? new Date(conv.conversationEnd).getTime() : NaN;
+
+    const enriched = parts.map((p, idx) => {
       const range = participantRange(p);
       const startMs = range.start ? new Date(range.start).getTime() : NaN;
       const endMs = range.end ? new Date(range.end).getTime() : NaN;
-      const dur = (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) ? fmtDuration(endMs - startMs) : (range.start ? 'in corso' : '—');
+      if (!isNaN(startMs) && (isNaN(minStart) || startMs < minStart)) minStart = startMs;
+      if (!isNaN(endMs) && (isNaN(maxEnd) || endMs > maxEnd)) maxEnd = endMs;
 
       let flowId = '';
       let flowName = '';
+      let flowType = '';
       let queueId = '';
       let queueName = '';
       (p.sessions || []).forEach((s) => {
         if (s.flow) {
           if (!flowId && s.flow.flowId) flowId = s.flow.flowId;
           if (!flowName && s.flow.flowName) flowName = s.flow.flowName;
+          if (!flowType && s.flow.flowType) flowType = s.flow.flowType;
         }
         (s.segments || []).forEach((seg) => {
           if (!queueId && seg.queueId) {
@@ -918,96 +1129,276 @@
 
       let label = participantDisplayName(p, String(conv.originatingDirection || '').toLowerCase());
       if (p.purpose === 'acd' && queueName) label = queueName;
-      else if ((p.purpose === 'ivr' || p.purpose === 'workflow') && flowName) label = flowName;
+      else if ((p.purpose === 'ivr' || p.purpose === 'workflow' || p.purpose === 'bot') && flowName) label = flowName;
 
-      steps.push({
-        order: isNaN(startMs) ? Number.MAX_SAFE_INTEGER : startMs,
+      const pid = p.participantId || String(idx + 1);
+      const { segs, breakdown } = collectSegmentsForParticipant(p);
+
+      return {
+        p,
         idx,
-        participantId: p.participantId || String(idx + 1),
+        pid,
         purpose: p.purpose,
+        userId: p.userId || '',
         label,
-        dur,
+        startMs,
+        endMs,
+        durMs: (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) ? (endMs - startMs) : NaN,
+        dur: (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) ? fmtDuration(endMs - startMs) : (range.start ? 'in corso' : '—'),
         disconnect: participantDisconnectReason(p),
         wrapups: participantWrapups(p),
+        attrCount: Object.keys(p.attributes || {}).length,
+        overwrites: pdState.overwriteMap[pid] || [],
         queueId,
-        flowId
-      });
+        flowId,
+        flowType,
+        segs,
+        breakdown
+      };
     });
 
-    if (!steps.length) {
-      strip.classList.add('hidden');
+    const callStartMs = isNaN(minStart) ? Date.now() : minStart;
+    const callEndMs = (!isNaN(maxEnd) && maxEnd > callStartMs) ? maxEnd : (callStartMs + 1000);
+    const totalDurMs = callEndMs - callStartMs;
+
+    // Estrazione leg Customer (o primo external coincidente con inizio chiamata)
+    let customerItem = enriched.find((item) => item.purpose === 'customer') || null;
+    if (!customerItem) {
+      customerItem = enriched.find((item) => item.purpose === 'external' && (isNaN(item.startMs) || Math.abs(item.startMs - callStartMs) <= 5000)) || null;
+    }
+
+    const stepItems = enriched
+      .filter((item) => item !== customerItem)
+      .sort((a, b) => (isNaN(a.startMs) ? Number.MAX_SAFE_INTEGER : a.startMs) - (isNaN(b.startMs) ? Number.MAX_SAFE_INTEGER : b.startMs) || a.idx - b.idx);
+
+    // Header con toggle Step | Gantt
+    const headRow = el('div', { class: 'pd-journey-head' }, [
+      el('div', { class: 'pd-journey-title', text: 'Percorso chiamata (Call Journey)' })
+    ]);
+    const toggleWrap = el('div', { class: 'pd-view-toggle' });
+    const btnStep = el('button', { type: 'button', class: `pd-view-btn${pdState.journeyView === 'step' ? ' active' : ''}`, text: 'Vista Step' });
+    const btnGantt = el('button', { type: 'button', class: `pd-view-btn${pdState.journeyView === 'gantt' ? ' active' : ''}`, text: 'Vista Gantt' });
+    btnStep.addEventListener('click', () => { pdState.journeyView = 'step'; renderJourneyStrip(conv); });
+    btnGantt.addEventListener('click', () => { pdState.journeyView = 'gantt'; renderJourneyStrip(conv); });
+    toggleWrap.appendChild(btnStep);
+    toggleWrap.appendChild(btnGantt);
+    headRow.appendChild(toggleWrap);
+    strip.appendChild(headRow);
+
+    if (pdState.journeyView === 'gantt') {
+      // VISTA GANTT
+      const ganttItems = customerItem ? [customerItem, ...stepItems] : stepItems;
+      const ganttWrap = el('div', { class: 'pd-gantt-wrap' });
+
+      const scale = el('div', { class: 'pd-gantt-scale' }, [
+        el('div', { class: 'pd-gantt-scale-spacer', text: 'Partecipante' }),
+        el('div', { class: 'pd-gantt-scale-ticks' }, [
+          el('span', { text: '0:00' }),
+          el('span', { text: fmtDuration(totalDurMs * 0.25) }),
+          el('span', { text: fmtDuration(totalDurMs * 0.5) }),
+          el('span', { text: fmtDuration(totalDurMs * 0.75) }),
+          el('span', { text: fmtDuration(totalDurMs) })
+        ])
+      ]);
+      ganttWrap.appendChild(scale);
+
+      ganttItems.forEach((st) => {
+        const sMs = isNaN(st.startMs) ? callStartMs : Math.max(callStartMs, st.startMs);
+        const eMs = isNaN(st.endMs) ? callEndMs : Math.min(callEndMs, Math.max(sMs, st.endMs));
+        const leftPct = ((sMs - callStartMs) / totalDurMs) * 100;
+        const widthPct = Math.max(1.2, ((eMs - sMs) / totalDurMs) * 100);
+
+        const tipLines = [
+          `${purposeLabel(st.purpose)}: ${st.label}`,
+          `Inizio: ${fmtAbsTime(st.startMs)} | Fine: ${fmtAbsTime(st.endMs)}`,
+          `Durata: ${st.dur}${st.disconnect ? ` | Chiusura: ${st.disconnect}` : ''}`
+        ];
+        if (st.breakdown) tipLines.push(st.breakdown);
+
+        const isSel = pdState.selectedParticipantId === st.pid;
+        const row = el('div', {
+          class: `pd-gantt-row${isSel ? ' is-selected' : ''}`,
+          title: tipLines.join('\n')
+        });
+
+        const lbl = el('div', { class: 'pd-gantt-label', title: st.label }, [
+          el('span', { class: `pd-role-pill ${purposeClass(st.purpose)}`, text: purposeLabel(st.purpose) }),
+          el('span', { class: 'pd-gantt-label-text', text: st.label })
+        ]);
+
+        const bar = el('div', { class: 'pd-gantt-bar' });
+        bar.style.left = `${leftPct.toFixed(2)}%`;
+        bar.style.width = `${widthPct.toFixed(2)}%`;
+
+        const validSegs = st.segs.filter((sg) => !isNaN(sg.startMs) && !isNaN(sg.endMs) && sg.endMs > sg.startMs);
+        const barDur = Math.max(1, eMs - sMs);
+        if (validSegs.length) {
+          validSegs.forEach((sg) => {
+            const segPct = Math.max(2, ((sg.endMs - sg.startMs) / barDur) * 100);
+            const segEl = el('div', { class: `pd-gantt-seg ${sg.type}` });
+            segEl.style.width = `${segPct.toFixed(2)}%`;
+            bar.appendChild(segEl);
+          });
+        } else {
+          const fallbackType = ['ivr', 'workflow', 'acd'].includes(st.purpose) ? st.purpose : 'interact';
+          const segEl = el('div', { class: `pd-gantt-seg ${fallbackType}` });
+          segEl.style.width = '100%';
+          bar.appendChild(segEl);
+        }
+
+        const track = el('div', { class: 'pd-gantt-track' }, [bar]);
+        row.appendChild(lbl);
+        row.appendChild(track);
+        row.addEventListener('click', () => toggleParticipantFilter(st.pid));
+        ganttWrap.appendChild(row);
+      });
+
+      const legend = el('div', { class: 'pd-gantt-legend' }, [
+        ['alert', 'Alert'],
+        ['interact', 'Talk / Interact'],
+        ['hold', 'Hold'],
+        ['wrapup', 'ACW / Wrap-up'],
+        ['ivr', 'IVR / Flow'],
+        ['acd', 'Coda (ACD)']
+      ].map(([cls, txt]) => el('span', { class: 'pd-gantt-legend-item' }, [
+        el('span', { class: `pd-gantt-dot pd-gantt-seg ${cls}` }),
+        txt
+      ])));
+      ganttWrap.appendChild(legend);
+      strip.appendChild(ganttWrap);
+      strip.classList.remove('hidden');
       return;
     }
 
-    steps.sort((a, b) => a.order - b.order || a.idx - b.idx);
+    // VISTA STEP: Customer Header Strip (fuori dalla catena)
+    if (customerItem) {
+      const cSel = pdState.selectedParticipantId === customerItem.pid;
+      const cStrip = el('div', { class: `pd-customer-strip${cSel ? ' is-selected' : ''}` });
+      cStrip.appendChild(el('span', { class: 'pd-role-pill customer', text: 'Cliente' }));
+      cStrip.appendChild(el('strong', { text: customerItem.label }));
+      cStrip.appendChild(el('span', { text: `· Durata totale: ${customerItem.dur}` }));
+      cStrip.appendChild(el('span', { text: `· Inizio: ${fmtAbsTime(customerItem.startMs).slice(0, 8)}` }));
+      if (customerItem.disconnect) {
+        cStrip.appendChild(el('span', null, [
+          '· Chiusura: ',
+          el('span', { class: `pd-jbadge ${disconnectTier(customerItem.disconnect)}`, text: customerItem.disconnect })
+        ]));
+      }
+      const cAttrBtn = el('button', {
+        type: 'button',
+        class: `pd-jbadge attr is-clickable${customerItem.attrCount === 0 ? ' is-zero' : ''}`,
+        title: 'Filtra i Participant Data del Cliente',
+        text: `${customerItem.attrCount} attr`
+      });
+      cAttrBtn.addEventListener('click', () => toggleParticipantFilter(customerItem.pid));
+      cStrip.appendChild(cAttrBtn);
 
-    const header = el('div', { class: 'pd-journey-title', text: 'Percorso chiamata (Call Journey)' });
+      if (customerItem.overwrites.length) {
+        cStrip.appendChild(el('span', {
+          class: 'pd-jbadge overwrite',
+          title: `Chiavi sovrascritte: ${customerItem.overwrites.join(', ')}`,
+          text: `⚠ ${customerItem.overwrites.length} overwrite`
+        }));
+      }
+      strip.appendChild(cStrip);
+    }
+
+    // Catena sequenziale a frecce (solo leg di instradamento/gestione)
+    const trackWrap = el('div', { class: 'pd-journey-track-wrap' });
     const track = el('div', { class: 'pd-journey-track' });
 
-    steps.forEach((st, i) => {
+    stepItems.forEach((st, i) => {
       if (i > 0) {
         track.appendChild(el('span', { class: 'pd-journey-arrow', text: '→' }));
       }
+      const dTier = disconnectTier(st.disconnect);
+      const isErrStep = dTier === 'disc-err';
+      const isSel = pdState.selectedParticipantId === st.pid;
       const stepEl = el('div', {
-        class: 'pd-journey-step',
-        title: 'Clicca per evidenziare il partecipante'
+        class: `pd-journey-step${isSel ? ' is-selected' : ''}${isErrStep ? ' is-error-step' : ''}`,
+        title: 'Clicca per filtrare/evidenziare il partecipante'
       });
 
+      const offsetTxt = !isNaN(st.startMs) ? fmtOffset(st.startMs - callStartMs) : '';
       const topRow = el('div', { class: 'pd-journey-step-top' }, [
         el('span', { class: `pd-role-pill ${purposeClass(st.purpose)}`, text: purposeLabel(st.purpose) }),
-        el('span', { class: 'pd-journey-dur', text: st.dur })
+        el('span', { class: 'pd-journey-times' }, [
+          offsetTxt ? el('span', {
+            class: 'pd-journey-offset',
+            title: `Ingresso: ${fmtAbsTime(st.startMs)}`,
+            text: offsetTxt
+          }) : null,
+          el('span', { text: st.dur })
+        ])
       ]);
 
-      const nameRow = el('div', { class: 'pd-journey-name', text: st.label });
+      const nameRow = el('div', { class: 'pd-journey-name', title: st.label, text: st.label });
       stepEl.appendChild(topRow);
       stepEl.appendChild(nameRow);
 
+      // Micro-breakdown segmenti (agent/user) o sottotipo flow (ivr/workflow)
+      if ((st.purpose === 'agent' || st.purpose === 'user') && st.breakdown) {
+        stepEl.appendChild(el('div', { class: 'pd-journey-sub', title: st.breakdown, text: st.breakdown }));
+      } else if ((st.purpose === 'ivr' || st.purpose === 'workflow' || st.purpose === 'bot') && st.flowType) {
+        stepEl.appendChild(el('div', { class: 'pd-journey-sub', text: st.flowType }));
+      }
+
       const badges = el('div', { class: 'pd-journey-badges' });
       if (st.disconnect) {
-        const dLower = st.disconnect.toLowerCase();
-        const dCls = dLower.includes('error') ? 'err' : (dLower.includes('transfer') ? 'warn' : '');
-        badges.appendChild(el('span', { class: `pd-jbadge ${dCls}`, text: st.disconnect }));
+        badges.appendChild(el('span', { class: `pd-jbadge ${dTier}`, text: st.disconnect }));
       }
       if (st.wrapups.length) {
-        badges.appendChild(el('span', { class: 'pd-jbadge wrap', text: st.wrapups[0].label }));
+        badges.appendChild(el('span', { class: 'pd-jbadge wrap', text: `Wrap-up: ${st.wrapups[0].label}` }));
       }
-      if (st.queueId) {
-        const qBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Coda ↗' });
-        qBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          openAuditGuid(st.queueId);
-        });
-        badges.appendChild(qBtn);
+      badges.appendChild(el('span', {
+        class: `pd-jbadge attr${st.attrCount === 0 ? ' is-zero' : ''}`,
+        text: `${st.attrCount} attr`
+      }));
+      if (st.overwrites.length) {
+        badges.appendChild(el('span', {
+          class: 'pd-jbadge overwrite',
+          title: `Chiavi sovrascritte: ${st.overwrites.join(', ')}`,
+          text: `⚠ ${st.overwrites.length} overwrite`
+        }));
       }
-      if (st.flowId) {
+
+      // Cross-link contestuali per purpose (solo se ID valorizzato)
+      if ((st.purpose === 'ivr' || st.purpose === 'workflow' || st.purpose === 'bot') && st.flowId) {
         const fBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Flow ↗' });
         fBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           openAuditGuid(st.flowId);
         });
         badges.appendChild(fBtn);
+      } else if (st.purpose === 'acd' && st.queueId) {
+        const qBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Coda ↗' });
+        qBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openAuditGuid(st.queueId);
+        });
+        badges.appendChild(qBtn);
+      } else if ((st.purpose === 'agent' || st.purpose === 'user') && st.userId) {
+        const uBtn = el('button', { type: 'button', class: 'pd-jbadge audit', text: 'Audit Utente ↗' });
+        uBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openAuditGuid(st.userId);
+        });
+        badges.appendChild(uBtn);
       }
+
       if (badges.childNodes.length) stepEl.appendChild(badges);
 
-      stepEl.addEventListener('click', () => {
-        if ($('pdViewSel').value !== 'cards') {
-          $('pdViewSel').value = 'cards';
-          renderParticipants();
-        }
-        const target = document.getElementById(`pd-card-${st.participantId}`);
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          target.classList.add('pd-card-highlight');
-          setTimeout(() => target.classList.remove('pd-card-highlight'), 1600);
-        }
-      });
-
+      stepEl.addEventListener('click', () => toggleParticipantFilter(st.pid));
       track.appendChild(stepEl);
     });
 
-    strip.appendChild(header);
-    strip.appendChild(track);
+    trackWrap.appendChild(track);
+    strip.appendChild(trackWrap);
     strip.classList.remove('hidden');
+
+    requestAnimationFrame(() => {
+      trackWrap.classList.toggle('has-overflow', track.scrollWidth > track.clientWidth + 2);
+    });
   }
 
   // =========================================================================
