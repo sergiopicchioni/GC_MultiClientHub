@@ -581,6 +581,11 @@
       User: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/users/${idEnc}?state=any`).then((d) => ({ type: 'User', name: d.name || d.email || d.username, raw: d })),
       Integration: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/${idEnc}`).then((d) => ({ type: 'Integration', name: d.name, raw: d })),
       DataAction: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/actions/${idEnc}`).then((d) => ({ type: 'DataAction', name: d.name, raw: d })),
+      FlowInstance: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/instances/${idEnc}`).then((d) => ({
+        type: 'FlowInstance',
+        name: (d.flow && d.flow.name) ? `${d.flow.name} (Instance)` : (d.id || entityId),
+        raw: d
+      })),
       Flow: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${idEnc}`).then((d) => ({ type: 'Flow', name: d.name, raw: d })),
       Datatable: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/datatables/${idEnc}`).then((d) => ({ type: 'Datatable', name: d.name, raw: d })),
       Schedule: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedules/${idEnc}`).then((d) => ({ type: 'Schedule', name: d.name, raw: d })),
@@ -592,7 +597,7 @@
 
     const h = String(hint || '').toUpperCase();
     let order = ['OAuthClient', 'User', 'Integration', 'DataAction', 'Flow', 'Datatable', 'Queue'];
-    if (h.includes('ARCHITECT')) order = ['Flow', 'Datatable', 'Schedule', 'ScheduleGroup', 'Prompt', 'DataAction', 'Integration', 'Queue', 'Conversation'];
+    if (h.includes('ARCHITECT')) order = ['FlowInstance', 'Flow', 'Datatable', 'Schedule', 'ScheduleGroup', 'Prompt', 'DataAction', 'Integration', 'Queue', 'Conversation'];
     else if (h.includes('INTEGRATION') || h.includes('DATA_ACTION')) order = ['Integration', 'DataAction', 'OAuthClient'];
     else if (h.includes('LIMIT') || h.includes('PLATFORM.API') || h.includes('ORG.APP')) order = ['OAuthClient', 'User', 'Integration', 'DataAction'];
     else if (h.includes('TELEPHONY')) order = ['Queue', 'User', 'Flow', 'Conversation'];
@@ -702,6 +707,16 @@
     if (info.type === 'OAuthClient') {
       kvItems.push(['Grant Type', d.authorizedGrantType || '—']);
       kvItems.push(['Validità Token', fmtValidity(d.accessTokenValiditySeconds)]);
+    } else if (info.type === 'FlowInstance') {
+      const flowObj = d.flow || {};
+      const divObj = flowObj.division || d.division || {};
+      kvItems.push(['Flow', flowObj.name ? `${flowObj.name} (${flowObj.id || '—'})` : (flowObj.id || '—')]);
+      kvItems.push(['Divisione', divObj.name || divObj.id || '—']);
+      if (d.flowType || d.flowVersion) kvItems.push(['Tipo / Versione', `${d.flowType || '—'} · v${d.flowVersion || '—'}`]);
+      if (d.conversation && d.conversation.id) kvItems.push(['Conversation ID', d.conversation.id, true]);
+      if (d.startDateTime) kvItems.push(['Inizio Esecuzione', fmtDate(d.startDateTime)]);
+      if (d.endDateTime) kvItems.push(['Fine Esecuzione', fmtDate(d.endDateTime)]);
+      if (d.exitReason) kvItems.push(['Exit Reason', d.exitReason]);
     } else {
       if (d.division) kvItems.push(['Division', d.division.name || d.division.id || '—']);
       if (d.type) kvItems.push(['Sottotipo', d.type]);
@@ -723,16 +738,40 @@
       </div>
     `).join('');
 
+    const extraActions = [];
+    if (info.type === 'FlowInstance') {
+      if (d.conversation && d.conversation.id) {
+        extraActions.push(`<button type="button" class="gc-btn gc-btn-primary btn-sm" id="entOpenPdBtn">Apri in Participant Data</button>`);
+      }
+      if (d.flow && d.flow.id) {
+        extraActions.push(`<button type="button" class="gc-btn gc-btn-secondary btn-sm" id="entOpenAuditBtn">Vedi Audit del Flow</button>`);
+      }
+    }
+
     $('detailModalBody').innerHTML = `
       <div class="detail-kv-grid">
         ${gridHtml}
         ${rolesHtml}
       </div>
+      ${extraActions.length ? `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">${extraActions.join('')}</div>` : ''}
       <details class="pd-raw">
         <summary>Payload JSON completo (${escapeHtml(typeLabel)})</summary>
         <pre class="json-pre">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
       </details>
     `;
+
+    if ($('entOpenPdBtn') && d.conversation && d.conversation.id) {
+      $('entOpenPdBtn').addEventListener('click', () => {
+        $('detailModal').classList.add('hidden');
+        window.dispatchEvent(new CustomEvent('mc:open-participant', { detail: { conversationId: d.conversation.id } }));
+      });
+    }
+    if ($('entOpenAuditBtn') && d.flow && d.flow.id) {
+      $('entOpenAuditBtn').addEventListener('click', () => {
+        $('detailModal').classList.add('hidden');
+        window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: d.flow.id } }));
+      });
+    }
   }
 
   async function resolveSingleRowEntity(client, meta, btnEl) {
