@@ -401,17 +401,24 @@
         const jobId = jobRes && jobRes.jobId;
         if (!jobId) throw new Error('Job ID non restituito da Genesys Cloud.');
 
-        // Poll job status
-        let jobState = jobRes.state || 'QUEUED';
+        // Poll job status until FULFILLED
+        let jobState = String(jobRes.state || 'PENDING').toUpperCase();
         let pollAttempts = 0;
-        while (jobState === 'QUEUED' || jobState === 'RUNNING') {
+        const maxPolls = 150;
+        while (jobState !== 'FULFILLED') {
+          if (jobState === 'FAILED' || jobState === 'CANCELLED' || jobState === 'EXPIRED' || jobState === 'ERROR') {
+            throw new Error(`Analytics Job terminato con stato ${jobState}`);
+          }
           pollAttempts++;
+          if (pollAttempts > maxPolls) {
+            throw new Error(`Timeout polling Analytics Job (${jobState}).`);
+          }
           setStatus(`2/4 Job ${c + 1}/${chunks.length} in esecuzione (${jobState}, poll #${pollAttempts})...`, '');
           await sleep(Math.min(4000, 1200 + pollAttempts * 300), signal);
           const statusRes = await apiFetchWithRetry(client, `/api/v2/analytics/users/details/jobs/${jobId}`, {}, signal);
-          jobState = statusRes.state;
+          jobState = String(statusRes.state || '').toUpperCase();
           if (statusRes.dataAvailabilityDate) dataAvailabilityDate = statusRes.dataAvailabilityDate;
-          if (jobState === 'FAILED' || jobState === 'CANCELLED' || jobState === 'EXPIRED') {
+          if (jobState === 'FAILED' || jobState === 'CANCELLED' || jobState === 'EXPIRED' || jobState === 'ERROR') {
             throw new Error(`Analytics Job terminato con stato ${jobState}${statusRes.errorMessage ? ': ' + statusRes.errorMessage : ''}`);
           }
         }
