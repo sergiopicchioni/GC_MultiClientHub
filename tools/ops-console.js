@@ -582,17 +582,23 @@
       Integration: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/${idEnc}`).then((d) => ({ type: 'Integration', name: d.name })),
       DataAction: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/actions/${idEnc}`).then((d) => ({ type: 'DataAction', name: d.name })),
       Flow: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${idEnc}`).then((d) => ({ type: 'Flow', name: d.name })),
-      Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name }))
+      Datatable: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/datatables/${idEnc}`).then((d) => ({ type: 'Datatable', name: d.name })),
+      Schedule: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedules/${idEnc}`).then((d) => ({ type: 'Schedule', name: d.name })),
+      ScheduleGroup: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedulegroups/${idEnc}`).then((d) => ({ type: 'ScheduleGroup', name: d.name })),
+      Prompt: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/prompts/${idEnc}`).then((d) => ({ type: 'Prompt', name: d.name })),
+      Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name })),
+      Conversation: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${idEnc}`).then((d) => ({ type: 'Conversation', name: d.id || entityId }))
     };
 
     const h = String(hint || '').toUpperCase();
-    let order = ['OAuthClient', 'User', 'Integration', 'DataAction', 'Flow', 'Queue'];
-    if (h.includes('ARCHITECT')) order = ['Flow', 'Queue', 'Integration', 'DataAction'];
+    let order = ['OAuthClient', 'User', 'Integration', 'DataAction', 'Flow', 'Datatable', 'Queue'];
+    if (h.includes('ARCHITECT')) order = ['Flow', 'Datatable', 'Schedule', 'ScheduleGroup', 'Prompt', 'DataAction', 'Integration', 'Queue', 'Conversation'];
     else if (h.includes('INTEGRATION') || h.includes('DATA_ACTION')) order = ['Integration', 'DataAction', 'OAuthClient'];
     else if (h.includes('LIMIT') || h.includes('PLATFORM.API') || h.includes('ORG.APP')) order = ['OAuthClient', 'User', 'Integration', 'DataAction'];
-    else if (h.includes('TELEPHONY')) order = ['Queue', 'User', 'Flow'];
+    else if (h.includes('TELEPHONY')) order = ['Queue', 'User', 'Flow', 'Conversation'];
 
     let found = null;
+    let saw403 = false;
     for (const kind of order) {
       try {
         const res = await probes[kind]();
@@ -600,7 +606,13 @@
           found = res;
           break;
         }
-      } catch {}
+      } catch (err) {
+        if (err && err.status === 403) saw403 = true;
+      }
+    }
+
+    if (!found && saw403) {
+      found = { type: '403', name: 'Permesso lettura mancante' };
     }
 
     cache.set(entityId, found);
@@ -623,7 +635,7 @@
       }
     });
 
-    const targets = missing.slice(0, 30);
+    const targets = missing.slice(0, 60);
     let idx = 0;
     const CONC = Math.min(5, targets.length);
     await Promise.all(Array.from({ length: CONC }, async () => {
