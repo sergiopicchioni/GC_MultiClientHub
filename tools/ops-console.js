@@ -15,6 +15,7 @@
 
   const opsState = {
     definitionsByClient: {}, // clientKey -> Map<id, def>
+    entityCacheByClient: {}, // clientKey -> Map<entityId, { type, name }>
     events: [],
     filtered: [],
     activeClientKey: '',
@@ -566,6 +567,84 @@
     }
   }
 
+  async function resolveEntityInfo(client, entityId, hint = '') {
+    if (!client || !UUID_RE.test(entityId)) return null;
+    if (!opsState.entityCacheByClient[client.key]) {
+      opsState.entityCacheByClient[client.key] = new Map();
+    }
+    const cache = opsState.entityCacheByClient[client.key];
+    if (cache.has(entityId)) return cache.get(entityId);
+
+    const idEnc = encodeURIComponent(entityId);
+    const probes = {
+      OAuthClient: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/oauth/clients/${idEnc}`).then((d) => ({ type: 'OAuthClient', name: d.name })),
+      User: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/users/${idEnc}?state=any`).then((d) => ({ type: 'User', name: d.name || d.email || d.username })),
+      Integration: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/${idEnc}`).then((d) => ({ type: 'Integration', name: d.name })),
+      DataAction: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/actions/${idEnc}`).then((d) => ({ type: 'DataAction', name: d.name })),
+      Flow: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${idEnc}`).then((d) => ({ type: 'Flow', name: d.name })),
+      Queue: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/queues/${idEnc}`).then((d) => ({ type: 'Queue', name: d.name }))
+    };
+
+    const h = String(hint || '').toUpperCase();
+    let order = ['OAuthClient', 'User', 'Integration', 'DataAction', 'Flow', 'Queue'];
+    if (h.includes('ARCHITECT')) order = ['Flow', 'Queue', 'Integration', 'DataAction'];
+    else if (h.includes('INTEGRATION') || h.includes('DATA_ACTION')) order = ['Integration', 'DataAction', 'OAuthClient'];
+    else if (h.includes('LIMIT') || h.includes('PLATFORM.API') || h.includes('ORG.APP')) order = ['OAuthClient', 'User', 'Integration', 'DataAction'];
+    else if (h.includes('TELEPHONY')) order = ['Queue', 'User', 'Flow'];
+
+    let found = null;
+    for (const kind of order) {
+      try {
+        const res = await probes[kind]();
+        if (res && res.name) {
+          found = res;
+          break;
+        }
+      } catch {}
+    }
+
+    cache.set(entityId, found);
+    return found;
+  }
+
+  async function resolveMissingEntityNames(client, eventsMeta) {
+    const missing = [];
+    const seen = new Set();
+
+    eventsMeta.forEach((m) => {
+      if (!m.entityId || m.entityName) return;
+      if (m.convId && m.entityId.toLowerCase() === m.convId.toLowerCase()) {
+        m.entityName = 'Conversation';
+        return;
+      }
+      if (!seen.has(m.entityId)) {
+        seen.add(m.entityId);
+        missing.push({ entityId: m.entityId, hint: `${m.defId} ${m.category}` });
+      }
+    });
+
+    const targets = missing.slice(0, 30);
+    let idx = 0;
+    const CONC = Math.min(5, targets.length);
+    await Promise.all(Array.from({ length: CONC }, async () => {
+      while (idx < targets.length) {
+        const item = targets[idx++];
+        await resolveEntityInfo(client, item.entityId, item.hint);
+      }
+    }));
+
+    const cache = opsState.entityCacheByClient[client.key];
+    if (!cache) return;
+    eventsMeta.forEach((m) => {
+      if (!m.entityName && m.entityId && cache.has(m.entityId)) {
+        const info = cache.get(m.entityId);
+        if (info && info.name) {
+          m.entityName = `[${info.type}] ${info.name}`;
+        }
+      }
+    });
+  }
+
   function isLimitEvent(meta) {
     const id = String((meta && meta.defId) || '').toUpperCase();
     const cat = String((meta && meta.category) || '').toUpperCase();
@@ -645,17 +724,25 @@
           return;
         }
 
+        const uniqueIds = Array.from(new Set(results.map((r) => r.group && r.group.entityId).filter((id) => UUID_RE.test(id))));
+        await Promise.all(uniqueIds.slice(0, 25).map((id) => resolveEntityInfo(client, id, `LIMIT ${meta.entityName || ''}`)));
+        const cache = opsState.entityCacheByClient[client.key];
+
         const rowsHtml = results.map((r) => {
           const g = r.group || {};
           const stats = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => {
             const st = m.stats || {};
             return st.count != null ? `count: ${st.count}${st.max != null ? ` (max: ${st.max})` : ''}` : JSON.stringify(st);
           })).join(' · ');
+          const resolved = (g.entityId && cache && cache.get(g.entityId)) || null;
+          const entityCell = resolved && resolved.name
+            ? `<div><strong>[${escapeHtml(resolved.type)}] ${escapeHtml(resolved.name)}</strong></div><div class="date-sub mono">${escapeHtml(g.entityId)}</div>`
+            : `<span class="mono">${escapeHtml(g.entityId || '—')}</span>`;
           return `
             <tr>
               <td class="mono">${escapeHtml(g.namespace || '—')}</td>
               <td class="mono"><strong>${escapeHtml(g.limitName || '—')}</strong></td>
-              <td class="mono">${escapeHtml(g.entityId || '—')}</td>
+              <td>${entityCell}</td>
               <td class="mono">${escapeHtml(g.max || '—')}</td>
               <td class="mono">${escapeHtml(g.timeUnit || '—')}</td>
               <td>${escapeHtml(stats || '—')}</td>
@@ -966,6 +1053,9 @@
       opsState.activeClientKey = client.key;
       opsState.lastInterval = interval;
       opsState.events = rawEvents.map((ev) => extractEventMeta(ev, defsMap));
+
+      setStatus(`Risoluzione entityId senza nome (${opsState.events.length} eventi)...`, 'busy');
+      await resolveMissingEntityNames(client, opsState.events);
 
       populateCategories(opsState.events);
       $('opsResultSubtitle').textContent = `Cliente: ${client.clientName} (${client.region}) · Finestra: ${$('opsPeriodSel').selectedOptions[0].textContent}`;
