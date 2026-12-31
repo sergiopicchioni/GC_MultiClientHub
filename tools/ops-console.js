@@ -595,33 +595,20 @@
 
     const box = $('rlModalContent');
     try {
-      const baseBody = { interval };
-      let data;
-      try {
-        data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
-          method: 'POST',
-          body: JSON.stringify({
-            ...baseBody,
-            groupBy: ['limitId', 'entityId'],
-            metrics: ['oLimitCount', 'nLimitMax']
-          })
-        });
-      } catch (err) {
-        if (err.status === 400) {
-          data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
-            method: 'POST',
-            body: JSON.stringify(baseBody)
-          });
-        } else {
-          throw err;
-        }
-      }
+      const data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
+        method: 'POST',
+        body: JSON.stringify({
+          interval,
+          metrics: ['oRateLimitRecorded'],
+          groupBy: ['namespace', 'limitName', 'entityId', 'max', 'timeUnit']
+        })
+      });
 
       const results = data.results || [];
       if (!results.length) {
         box.innerHTML = `
           <div class="empty-state" style="margin-bottom:12px;">
-            Nessun dato restituito da <code>/api/v2/analytics/ratelimits/aggregates/query</code> nell'intervallo (nessun limite al ≥90% / soglia alert, oppure evento isolato).
+            Nessun dato restituito da <code>/api/v2/analytics/ratelimits/aggregates/query</code> nell'intervallo (nessun limite al ≥90% / soglia alert).
           </div>
           <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
         `;
@@ -629,15 +616,36 @@
       }
 
       const rowsHtml = results.map((r) => {
-        const grp = JSON.stringify(r.group || {});
-        const metrics = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => `${m.metric}: ${JSON.stringify(m.stats || {})}`)).join(' · ');
-        return `<tr><td class="mono">${escapeHtml(grp)}</td><td>${escapeHtml(metrics || '—')}</td></tr>`;
+        const g = r.group || {};
+        const stats = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => {
+          const st = m.stats || {};
+          return st.count != null ? `count: ${st.count}${st.max != null ? ` (max: ${st.max})` : ''}` : JSON.stringify(st);
+        })).join(' · ');
+        return `
+          <tr>
+            <td class="mono">${escapeHtml(g.namespace || '—')}</td>
+            <td class="mono"><strong>${escapeHtml(g.limitName || '—')}</strong></td>
+            <td class="mono">${escapeHtml(g.entityId || '—')}</td>
+            <td class="mono">${escapeHtml(g.max || '—')}</td>
+            <td class="mono">${escapeHtml(g.timeUnit || '—')}</td>
+            <td>${escapeHtml(stats || '—')}</td>
+          </tr>
+        `;
       }).join('');
 
       box.innerHTML = `
         <div class="table-wrap" style="margin-bottom: 12px;">
           <table class="audit-table">
-            <thead><tr><th>Group (limitId / entityId)</th><th>Metriche</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Namespace</th>
+                <th>Limit Name</th>
+                <th>Entity ID</th>
+                <th>Max</th>
+                <th>Time Unit</th>
+                <th>oRateLimitRecorded</th>
+              </tr>
+            </thead>
             <tbody>${rowsHtml}</tbody>
           </table>
         </div>
