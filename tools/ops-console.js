@@ -585,11 +585,25 @@
       User: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/users/${idEnc}?state=any`).then((d) => ({ type: 'User', name: d.name || d.email || d.username, raw: d })),
       Integration: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/${idEnc}`).then((d) => ({ type: 'Integration', name: d.name, raw: d })),
       DataAction: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/integrations/actions/${idEnc}`).then((d) => ({ type: 'DataAction', name: d.name, raw: d })),
-      FlowInstance: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/instances/${idEnc}`).then((d) => ({
-        type: 'FlowInstance',
-        name: (d.flow && d.flow.name) ? `${d.flow.name} (Instance)` : (d.id || entityId),
-        raw: d
-      })),
+      FlowInstance: async () => {
+        let d = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/instances/${idEnc}`);
+        if (d && d.jobState && (d.selfUri || d.id)) {
+          const jobPath = d.selfUri || `/api/v2/flows/instances/jobs/${encodeURIComponent(d.id)}`;
+          let tries = 0;
+          while ((d.jobState === 'Running' || d.jobState === 'Pending' || d.jobState === 'Queued') && tries < 15) {
+            await new Promise((r) => setTimeout(r, 800));
+            d = await window.MultiClientApp.clientApiFetchFor(client, jobPath);
+            tries++;
+          }
+          if (Array.isArray(d.entities) && d.entities.length) d = d.entities[0];
+          else if (d.flowInstance) d = d.flowInstance;
+        }
+        return {
+          type: 'FlowInstance',
+          name: (d.flow && d.flow.name) ? `${d.flow.name} (Instance)` : (d.id || entityId),
+          raw: d
+        };
+      },
       Flow: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/${idEnc}`).then((d) => ({ type: 'Flow', name: d.name, raw: d })),
       Datatable: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/flows/datatables/${idEnc}`).then((d) => ({ type: 'Datatable', name: d.name, raw: d })),
       Schedule: () => window.MultiClientApp.clientApiFetchFor(client, `/api/v2/architect/schedules/${idEnc}`).then((d) => ({ type: 'Schedule', name: d.name, raw: d })),
