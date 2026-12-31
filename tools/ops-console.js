@@ -576,7 +576,7 @@
     const client = window.MultiClientApp.getActiveClient();
     if (!client) return;
 
-    const interval = opsState.lastInterval || (() => {
+    const defaultInterval = opsState.lastInterval || (() => {
       const now = Date.now();
       return `${new Date(now - 24 * 3600000).toISOString()}/${new Date(now).toISOString()}`;
     })();
@@ -589,74 +589,111 @@
           Controlla il limite <code>${escapeHtml(meta.entityName || 'entityName')}</code> su <a href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a>.
         </span>
       </div>
+      <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px;">
+        <label class="field" style="min-width:220px; flex:1;">
+          <span>Intervallo analisi Rate Limits</span>
+          <select id="rlPeriodSel" class="form-select">
+            <option value="current" selected>Intervallo della ricerca corrente</option>
+            <option value="24h">Ultime 24 ore</option>
+            <option value="7d">Ultimi 7 giorni</option>
+            <option value="14d">Ultimi 14 giorni</option>
+            <option value="30d">Ultimi 30 giorni</option>
+          </select>
+        </label>
+        <button type="button" id="rlRefreshBtn" class="gc-btn gc-btn-primary btn-sm">Aggiorna</button>
+      </div>
       <div id="rlModalContent" class="helper-text">Interrogazione Rate Limits Aggregates in corso...</div>
     `;
     $('detailModal').classList.remove('hidden');
 
-    const box = $('rlModalContent');
-    try {
-      const data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
-        method: 'POST',
-        body: JSON.stringify({
-          interval,
-          metrics: ['oRateLimitRecorded'],
-          groupBy: ['namespace', 'limitName', 'entityId', 'max', 'timeUnit']
-        })
-      });
-
-      const results = data.results || [];
-      if (!results.length) {
-        box.innerHTML = `
-          <div class="empty-state" style="margin-bottom:12px;">
-            Nessun dato restituito da <code>/api/v2/analytics/ratelimits/aggregates/query</code> nell'intervallo (nessun limite al ≥90% / soglia alert).
-          </div>
-          <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
-        `;
-        return;
-      }
-
-      const rowsHtml = results.map((r) => {
-        const g = r.group || {};
-        const stats = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => {
-          const st = m.stats || {};
-          return st.count != null ? `count: ${st.count}${st.max != null ? ` (max: ${st.max})` : ''}` : JSON.stringify(st);
-        })).join(' · ');
-        return `
-          <tr>
-            <td class="mono">${escapeHtml(g.namespace || '—')}</td>
-            <td class="mono"><strong>${escapeHtml(g.limitName || '—')}</strong></td>
-            <td class="mono">${escapeHtml(g.entityId || '—')}</td>
-            <td class="mono">${escapeHtml(g.max || '—')}</td>
-            <td class="mono">${escapeHtml(g.timeUnit || '—')}</td>
-            <td>${escapeHtml(stats || '—')}</td>
-          </tr>
-        `;
-      }).join('');
-
-      box.innerHTML = `
-        <div class="table-wrap" style="margin-bottom: 12px;">
-          <table class="audit-table">
-            <thead>
-              <tr>
-                <th>Namespace</th>
-                <th>Limit Name</th>
-                <th>Entity ID</th>
-                <th>Max</th>
-                <th>Time Unit</th>
-                <th>oRateLimitRecorded</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-        </div>
-        <details class="pd-raw">
-          <summary>Payload JSON completo</summary>
-          <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
-        </details>
-      `;
-    } catch (err) {
-      box.innerHTML = `<div class="alert alert-error"><span>${escapeHtml(err.message)}</span></div>`;
+    function resolveRlInterval() {
+      const v = $('rlPeriodSel').value;
+      if (v === 'current') return defaultInterval;
+      const mapMs = { '24h': 86400000, '7d': 7 * 86400000, '14d': 14 * 86400000, '30d': 30 * 86400000 };
+      const now = Date.now();
+      return `${new Date(now - (mapMs[v] || 86400000)).toISOString()}/${new Date(now).toISOString()}`;
     }
+
+    async function runRlQuery() {
+      const box = $('rlModalContent');
+      const btn = $('rlRefreshBtn');
+      btn.disabled = true;
+      box.innerHTML = '<div class="helper-text">Interrogazione Rate Limits Aggregates in corso...</div>';
+
+      try {
+        const interval = resolveRlInterval();
+        const data = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/ratelimits/aggregates/query', {
+          method: 'POST',
+          body: JSON.stringify({
+            interval,
+            metrics: ['oRateLimitRecorded'],
+            groupBy: ['namespace', 'limitName', 'entityId', 'max', 'timeUnit']
+          })
+        });
+
+        const results = data.results || [];
+        if (!results.length) {
+          box.innerHTML = `
+            <div class="empty-state" style="margin-bottom:12px;">
+              Nessun dato restituito da <code>/api/v2/analytics/ratelimits/aggregates/query</code> nell'intervallo selezionato (nessun limite al ≥90% / soglia alert).
+            </div>
+            <details class="pd-raw">
+              <summary>Payload JSON completo</summary>
+              <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+            </details>
+          `;
+          return;
+        }
+
+        const rowsHtml = results.map((r) => {
+          const g = r.group || {};
+          const stats = (r.data || []).flatMap((d) => (d.metrics || []).map((m) => {
+            const st = m.stats || {};
+            return st.count != null ? `count: ${st.count}${st.max != null ? ` (max: ${st.max})` : ''}` : JSON.stringify(st);
+          })).join(' · ');
+          return `
+            <tr>
+              <td class="mono">${escapeHtml(g.namespace || '—')}</td>
+              <td class="mono"><strong>${escapeHtml(g.limitName || '—')}</strong></td>
+              <td class="mono">${escapeHtml(g.entityId || '—')}</td>
+              <td class="mono">${escapeHtml(g.max || '—')}</td>
+              <td class="mono">${escapeHtml(g.timeUnit || '—')}</td>
+              <td>${escapeHtml(stats || '—')}</td>
+            </tr>
+          `;
+        }).join('');
+
+        box.innerHTML = `
+          <div class="table-wrap" style="margin-bottom: 12px;">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Namespace</th>
+                  <th>Limit Name</th>
+                  <th>Entity ID</th>
+                  <th>Max</th>
+                  <th>Time Unit</th>
+                  <th>oRateLimitRecorded</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+          <details class="pd-raw">
+            <summary>Payload JSON completo</summary>
+            <pre class="json-pre">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+          </details>
+        `;
+      } catch (err) {
+        box.innerHTML = `<div class="alert alert-error"><span>${escapeHtml(err.message)}</span></div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    $('rlPeriodSel').addEventListener('change', runRlQuery);
+    $('rlRefreshBtn').addEventListener('click', runRlQuery);
+    await runRlQuery();
   }
 
   function openEventDetail(meta) {
