@@ -23,6 +23,8 @@
   const PROXY_STORAGE_KEY = 'gc_multiclient_proxy_url_v1';
   const THEME_STORAGE_KEY = 'gc_multiclient_theme_v1';
   const MASTER_PASS_SESSION_KEY = 'gc_multiclient_master_pass_v1';
+  const RECENT_CLIENTS_KEY = 'gc_multiclient_recent_clients_v1';
+  const MAX_RECENT_CLIENTS = 6;
 
   const gcAuth = window.GCAuth.createClient({
     appKey: 'multiclient_hub',
@@ -61,22 +63,51 @@
     $('alertContainer').textContent = '';
   }
 
-  function showAlert(message, type = 'info') {
+  function showAlert(message, type = 'info', durationMs = null) {
     const box = document.createElement('div');
     box.className = `alert alert-${type}`;
 
     const span = document.createElement('span');
     span.textContent = message;
 
+    let timerId = null;
+    const dismiss = () => {
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (!box.parentNode) return;
+      box.classList.add('alert-leaving');
+      setTimeout(() => box.remove(), 260);
+    };
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'alert-close';
     btn.textContent = '×';
-    btn.addEventListener('click', () => box.remove());
+    btn.addEventListener('click', dismiss);
 
     box.appendChild(span);
     box.appendChild(btn);
     $('alertContainer').appendChild(box);
+
+    const ttl = durationMs !== null
+      ? durationMs
+      : (type === 'warning' || type === 'error' ? 6500 : 4500);
+    if (ttl > 0) {
+      timerId = setTimeout(dismiss, ttl);
+      box.addEventListener('mouseenter', () => {
+        if (timerId) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+      });
+      box.addEventListener('mouseleave', () => {
+        if (!timerId && box.parentNode && !box.classList.contains('alert-leaving')) {
+          timerId = setTimeout(dismiss, 2500);
+        }
+      });
+    }
   }
 
   // =========================================================================
@@ -99,11 +130,33 @@
     return data;
   }
 
+  function openGearLayer(focusPassphrase = false) {
+    const modal = $('gearLayerModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    if (focusPassphrase && $('masterKeyInput')) {
+      setTimeout(() => $('masterKeyInput').focus(), 30);
+    }
+  }
+
+  function closeGearLayer() {
+    const modal = $('gearLayerModal');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  function updateGearPassDot() {
+    const dot = $('gearPassDot');
+    if (!dot) return;
+    const hasPass = Boolean($('masterKeyInput') && $('masterKeyInput').value);
+    dot.classList.toggle('hidden', !hasPass);
+  }
+
   function saveSessionPassphrase(pass) {
     try {
       if (pass) sessionStorage.setItem(MASTER_PASS_SESSION_KEY, pass);
       else sessionStorage.removeItem(MASTER_PASS_SESSION_KEY);
     } catch {}
+    updateGearPassDot();
   }
 
   function loadSessionPassphrase() {
@@ -113,6 +166,7 @@
       if ($('masterKeyInput')) $('masterKeyInput').value = saved;
       if ($('admPassphrase')) $('admPassphrase').value = saved;
     }
+    updateGearPassDot();
   }
 
   // =========================================================================
@@ -429,6 +483,95 @@
       });
 
     updateSelectedClientUI();
+    renderRecentClients();
+  }
+
+  function loadRecentClientKeys() {
+    try {
+      const raw = localStorage.getItem(RECENT_CLIENTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((k) => typeof k === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordRecentClient(client) {
+    if (!client || !client.key) return;
+    const list = loadRecentClientKeys().filter((k) => k !== client.key);
+    list.unshift(client.key);
+    try {
+      localStorage.setItem(RECENT_CLIENTS_KEY, JSON.stringify(list.slice(0, MAX_RECENT_CLIENTS)));
+    } catch {}
+    renderRecentClients();
+  }
+
+  function renderRecentClients() {
+    const wrap = $('recentClientsWrap');
+    const grid = $('recentClientsGrid');
+    if (!wrap || !grid) return;
+
+    const keys = loadRecentClientKeys();
+    const recentClients = keys
+      .map((k) => state.clients.find((c) => c.key === k))
+      .filter(Boolean);
+
+    if (!recentClients.length) {
+      wrap.classList.add('hidden');
+      grid.textContent = '';
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    grid.textContent = '';
+
+    recentClients.forEach((c) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = Boolean(state.selectedClient && state.selectedClient.key === c.key);
+      const isConnected = Boolean(getCachedClientToken(c));
+      btn.className = 'recent-client-card'
+        + (isSelected ? ' active' : '')
+        + (isConnected ? ' connected' : '');
+      btn.title = `Seleziona e connetti a ${c.clientName} (${c.region || ''})`;
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'recent-client-name';
+      nameEl.textContent = c.clientName;
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'recent-client-meta';
+
+      const envSpan = document.createElement('span');
+      envSpan.className = 'env-badge ' + (c.env || '').toLowerCase();
+      envSpan.textContent = c.env || 'N/D';
+
+      const regSpan = document.createElement('span');
+      regSpan.className = 'mono';
+      regSpan.textContent = c.region || '';
+
+      metaEl.appendChild(envSpan);
+      metaEl.appendChild(regSpan);
+      btn.appendChild(nameEl);
+      btn.appendChild(metaEl);
+
+      btn.addEventListener('click', async () => {
+        $('clientSelect').value = c.key;
+        updateSelectedClientUI();
+        if (getCachedClientToken(c)) {
+          recordRecentClient(c);
+          return;
+        }
+        if (c.isEncrypted && (!$('masterKeyInput') || !$('masterKeyInput').value)) {
+          openGearLayer(true);
+          showAlert('Inserisci la Master Passphrase per connetterti al cliente.', 'warning');
+          return;
+        }
+        $('connectClientBtn').click();
+      });
+
+      grid.appendChild(btn);
+    });
   }
 
   function updateSelectedClientUI() {
@@ -467,6 +610,7 @@
     } else {
       setClientConnectedUI(client, false);
     }
+    renderRecentClients();
   }
 
   function setClientConnectedUI(client, connected) {
@@ -557,6 +701,7 @@
     if (state.selectedClient && state.selectedClient.key === client.key) {
       setClientConnectedUI(client, true);
     }
+    recordRecentClient(client);
     return data.access_token;
   }
 
@@ -1129,6 +1274,7 @@
       gcAuth.clearToken();
       saveSessionPassphrase('');
       $('masterKeyInput').value = '';
+      updateGearPassDot();
       $('admPassphrase').value = '';
       state.authenticated = false;
       state.me = null;
@@ -1177,6 +1323,31 @@
       if (state.selectedClient) {
         delete state.clientTokens[state.selectedClient.key];
         setClientConnectedUI(state.selectedClient, false);
+        renderRecentClients();
+      }
+    });
+
+    // Layer Ingranaggio (Master Passphrase + Admin Data Table)
+    if ($('clientGearBtn')) {
+      $('clientGearBtn').addEventListener('click', () => openGearLayer(true));
+    }
+    if ($('gearLayerCloseBtn')) {
+      $('gearLayerCloseBtn').addEventListener('click', closeGearLayer);
+    }
+    if ($('gearLayerModal')) {
+      $('gearLayerModal').addEventListener('click', (e) => {
+        if (e.target === $('gearLayerModal')) closeGearLayer();
+      });
+    }
+    if ($('gearOpenAdminBtn')) {
+      $('gearOpenAdminBtn').addEventListener('click', () => {
+        closeGearLayer();
+        switchTab('tab-admin');
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && $('gearLayerModal') && !$('gearLayerModal').classList.contains('hidden')) {
+        closeGearLayer();
       }
     });
 

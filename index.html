@@ -161,11 +161,6 @@
             </div>
           </div>
 
-          <div class="field">
-            <label for="masterKeyInput">Master Passphrase (decifratura secret)</label>
-            <input type="password" id="masterKeyInput" class="form-input" placeholder="Passphrase per decifrare il secret" autocomplete="off" />
-          </div>
-
           <div class="client-bar-actions">
             <button type="button" class="gc-btn gc-btn-primary" id="connectClientBtn" disabled>
               Connetti al Cliente
@@ -173,7 +168,20 @@
             <button type="button" class="gc-btn gc-btn-secondary hidden" id="disconnectClientBtn">
               Cambia / Svuota
             </button>
+            <button type="button" class="gc-btn gc-btn-secondary btn-icon-gear" id="clientGearBtn" title="Master Passphrase e Gestione Data Table" aria-label="Master Passphrase e Gestione Data Table">
+              <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+              <span class="gear-dot hidden" id="gearPassDot" title="Master Passphrase impostata"></span>
+            </button>
           </div>
+        </div>
+
+        <!-- Card Clienti Recentemente Utilizzati -->
+        <div class="recent-clients-wrap hidden" id="recentClientsWrap">
+          <div class="recent-clients-label">Clienti recenti</div>
+          <div class="recent-clients-grid" id="recentClientsGrid"></div>
         </div>
 
         <div class="client-meta-strip hidden" id="clientMetaStrip">
@@ -198,9 +206,6 @@
         </button>
         <button type="button" class="tab-btn" data-tab="tab-ops" role="tab" aria-selected="false">
           Operational Console
-        </button>
-        <button type="button" class="tab-btn tab-btn-admin" data-tab="tab-admin" role="tab" aria-selected="false">
-          Admin Data Table
         </button>
       </nav>
 
@@ -971,6 +976,33 @@
 
     </div>
   </main>
+
+  <!-- Layer Ingranaggio: Master Passphrase & Gestione Data Table -->
+  <div id="gearLayerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gearLayerTitle">
+    <div class="modal-dialog" style="max-width: 520px;">
+      <div class="modal-header">
+        <h3 id="gearLayerTitle">Master Passphrase &amp; Gestione Tabella</h3>
+        <button type="button" class="modal-close" id="gearLayerCloseBtn" aria-label="Chiudi">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field" style="margin-bottom: 16px;">
+          <label for="masterKeyInput">Master Passphrase (decifratura secret)</label>
+          <input type="password" id="masterKeyInput" class="form-input" placeholder="Passphrase per decifrare il secret" autocomplete="off" />
+          <span class="helper-text" style="margin-top: 6px;">Salvata solo nella sessione corrente del browser per decifrare i client secret cifrati.</span>
+        </div>
+
+        <div style="padding-top: 14px; border-top: 1px solid var(--neutral-200); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div>
+            <div style="font-weight: 600; font-size: 13.5px; color: var(--neutral-900);">Gestione Data Table</div>
+            <div class="helper-text">Aggiungi, modifica, elimina clienti o ruota la Master Passphrase.</div>
+          </div>
+          <button type="button" class="gc-btn gc-btn-primary btn-sm" id="gearOpenAdminBtn">
+            Gestisci Data Table
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Modal Dettaglio Evento Audit -->
   <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
