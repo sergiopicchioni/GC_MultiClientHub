@@ -2333,11 +2333,12 @@
           });
         });
 
-        for (let i = 0; i < msgIds.length; i += 50) {
-          const chunk = msgIds.slice(i, i + 50);
+        const uniqueIds = Array.from(new Set(msgIds));
+        for (let i = 0; i < uniqueIds.length; i += 50) {
+          const chunk = uniqueIds.slice(i, i + 50);
           const bulk = await app.clientApiFetch(`/api/v2/conversations/messages/${encodeURIComponent(convId)}/messages/bulk`, {
             method: 'POST',
-            body: JSON.stringify({ messageIds: chunk })
+            body: JSON.stringify(chunk)
           });
           ((bulk && bulk.entities) || (Array.isArray(bulk) ? bulk : [])).forEach((d) => {
             const meta = metaById.get(d.id) || {};
@@ -2383,7 +2384,9 @@
       }
     } catch (err) {
       box.textContent = '';
+      box.classList.remove('hidden');
       box.appendChild(el('div', { class: 'alert alert-warning', text: `Trascrizione non disponibile: ${err.message}` }));
+      window.MultiClientApp.showAlert(`Trascrizione non disponibile: ${err.message}`, 'warning');
     } finally {
       btn.disabled = false;
       btn.textContent = 'Visualizza Trascrizione';
