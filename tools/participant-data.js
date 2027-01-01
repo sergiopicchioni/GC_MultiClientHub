@@ -975,19 +975,20 @@
     sections.classList.remove('hidden');
   }
 
-  function makeAttrCopyBtn(val) {
+  function makeAttrCopyBtn(key, val) {
     const btn = el('button', {
       type: 'button',
       class: 'gc-btn gc-btn-secondary btn-xs pd-attr-copy-btn',
       text: 'Copia',
-      title: 'Copia valore attributo'
+      title: 'Copia attributo (nome e valore)'
     });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const text = val === null || val === undefined
+      const valStr = val === null || val === undefined
         ? ''
         : (typeof val === 'object' ? JSON.stringify(val, null, 2) : String(val));
-      copyText(text, 'Valore attributo copiato.');
+      const text = `${key}: ${valStr}`;
+      copyText(text, 'Attributo copiato.');
       btn.textContent = 'Copiato!';
       setTimeout(() => { btn.textContent = 'Copia'; }, 1500);
     });
@@ -1088,7 +1089,7 @@
           kt.appendChild(highlight(k, term));
           const vt = el('td', { class: 'val' });
           vt.appendChild(valueNode(v, term, k));
-          const ct = el('td', { style: 'width: 1%; text-align: right;' }, [makeAttrCopyBtn(v)]);
+          const ct = el('td', { style: 'width: 1%; text-align: right;' }, [makeAttrCopyBtn(k, v)]);
           tbody.appendChild(el('tr', null, [kt, vt, ct]));
         });
         card.appendChild(el('table', { class: 'pd-attr-table' }, [
@@ -1113,7 +1114,7 @@
           kt.appendChild(highlight(r.key, term));
           const vt = el('td', { class: 'val' });
           vt.appendChild(valueNode(r.value, term, r.key));
-          const ct = el('td', { style: 'width: 1%; text-align: right;' }, [makeAttrCopyBtn(r.value)]);
+          const ct = el('td', { style: 'width: 1%; text-align: right;' }, [makeAttrCopyBtn(r.key, r.value)]);
           tbody.appendChild(el('tr', null, [wt, kt, vt, ct]));
         });
         box.appendChild(el('table', { class: 'pd-attr-table' }, [
