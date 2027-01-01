@@ -18,6 +18,10 @@
     entityCacheByClient: {}, // clientKey -> Map<entityId, { type, name }>
     events: [],
     filtered: [],
+    sortedEvents: [],
+    tablePage: 1,
+    tablePageSize: 200,
+    abortRequested: false,
     activeClientKey: '',
     activePreset: 'ALL',
     lastInterval: '',
@@ -164,13 +168,19 @@
     return null;
   }
 
-  async function queryOperationalEvents(client, interval, maxPages = 15, eventDefinitionIds = null, entityUuid = '', onProgress = null) {
+  async function queryOperationalEvents(client, interval, maxPages = 30, eventDefinitionIds = null, entityUuid = '', onProgress = null, shouldStop = null) {
     const collected = [];
     let pageNumber = 1;
     let nextPath = '/api/v2/usage/events/query?pageSize=100';
     let cursor = null;
+    let hasMore = false;
 
-    for (let page = 1; page <= maxPages; page++) {
+    for (let page = 1; maxPages <= 0 || page <= maxPages; page++) {
+      if (page > 1 && shouldStop && shouldStop()) {
+        hasMore = true;
+        break;
+      }
+
       const body = {
         interval,
         pageSize: 100
@@ -227,8 +237,13 @@
       } else {
         break;
       }
+
+      if (maxPages > 0 && page === maxPages) {
+        hasMore = true;
+      }
     }
 
+    collected.hasMore = hasMore;
     return collected;
   }
 
@@ -939,7 +954,7 @@
         }
         hits.push({
           eventError: errObj,
-          dateTime: item.dateTime || '',
+          dateTime: item.dateTime || errObj.dateTime || '',
           prevAction,
           commonModule: commonModuleCtx,
           trail: execArr.slice(Math.max(0, i - 6), i + 1)
@@ -995,7 +1010,7 @@
   function extractExpressionsFromAction(actionNode) {
     const results = [];
     const seen = new Set();
-    const SKIP_KEYS = new Set(['actionList', 'flowSequenceItemList', 'actions', 'defaultActionList']);
+    const SKIP_KEYS = new Set(['actionList', 'flowSequenceItemList', 'actions', 'defaultActionList', 'config', 'metaData', 'uiMetaData']);
 
     function walk(node, path, varHint) {
       if (!node || typeof node !== 'object') return;
@@ -1004,7 +1019,12 @@
         return;
       }
 
-      const nextVarHint = node.variable || node.variableName || (typeof node.name === 'string' && path !== 'root' ? node.name : varHint);
+      let rawVar = node.variableName || '';
+      if (!rawVar && node.variable) {
+        if (typeof node.variable === 'string') rawVar = node.variable;
+        else if (typeof node.variable === 'object') rawVar = node.variable.text || (node.variable.config && node.variable.config.ref && node.variable.config.ref.text) || '';
+      }
+      const nextVarHint = rawVar || (typeof node.name === 'string' && path !== 'root' ? node.name : varHint);
       const exprText = (typeof node.text === 'string' && node.text.trim())
         || (typeof node.exp === 'string' && node.exp.trim())
         || '';
@@ -1024,6 +1044,7 @@
 
       for (const k of Object.keys(node)) {
         if (SKIP_KEYS.has(k)) continue;
+        if (k === 'variable' && node.expression) continue;
         walk(node[k], `${path}.${k}`, nextVarHint);
       }
     }
@@ -1215,10 +1236,14 @@
           const cKey = `${targetFlowId}_${targetVer}`;
           if (!cfgCache[cKey]) {
             try {
-              cfgCache[cKey] = await window.MultiClientApp.clientApiFetchFor(
+              let rawCfg = await window.MultiClientApp.clientApiFetchFor(
                 client,
                 `/api/v2/flows/${encodeURIComponent(targetFlowId)}/versions/${encodeURIComponent(targetVer)}/configuration`
               );
+              if (typeof rawCfg === 'string') {
+                rawCfg = JSON.parse(rawCfg);
+              }
+              cfgCache[cKey] = rawCfg;
             } catch {
               cfgCache[cKey] = null;
             }
@@ -1626,23 +1651,52 @@
     $('detailModal').classList.remove('hidden');
   }
 
-  function renderTable(list) {
-    const tbody = $('opsTbody');
-    tbody.textContent = '';
-
+  function renderTable(list, resetPage = true) {
     if (!list.length) {
+      opsState.sortedEvents = [];
+      opsState.tablePage = 1;
+      $('opsTbody').textContent = '';
       $('opsTableWrap').classList.add('hidden');
+      $('opsPaginationBar').classList.add('hidden');
       $('opsEmptyState').classList.remove('hidden');
       return;
     }
 
+    opsState.sortedEvents = list
+      .slice()
+      .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+    if (resetPage) opsState.tablePage = 1;
+
     $('opsTableWrap').classList.remove('hidden');
     $('opsEmptyState').classList.add('hidden');
+    renderTablePage();
+  }
 
-    list
-      .slice()
-      .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))
-      .forEach((m) => {
+  function renderTablePage() {
+    const tbody = $('opsTbody');
+    tbody.textContent = '';
+
+    const total = opsState.sortedEvents.length;
+    const pageSize = opsState.tablePageSize || 200;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (opsState.tablePage > totalPages) opsState.tablePage = totalPages;
+    if (opsState.tablePage < 1) opsState.tablePage = 1;
+
+    const startIdx = (opsState.tablePage - 1) * pageSize;
+    const endIdx = Math.min(startIdx + pageSize, total);
+    const pageSlice = opsState.sortedEvents.slice(startIdx, endIdx);
+
+    const pagBar = $('opsPaginationBar');
+    if (totalPages > 1) {
+      pagBar.classList.remove('hidden');
+      $('opsPageInfo').textContent = `Pagina ${opsState.tablePage} di ${totalPages} · righe ${startIdx + 1}–${endIdx} di ${total}`;
+      $('opsPrevPageBtn').disabled = opsState.tablePage <= 1;
+      $('opsNextPageBtn').disabled = opsState.tablePage >= totalPages;
+    } else {
+      pagBar.classList.add('hidden');
+    }
+
+    pageSlice.forEach((m) => {
         const tr = document.createElement('tr');
         const msgText = m.message || m.description || '';
 
@@ -1885,8 +1939,18 @@
     }
 
     const btn = $('opsSearchBtn');
+    const stopBtn = $('opsStopBtn');
+    const maxEvents = Number($('opsMaxEventsSel') ? $('opsMaxEventsSel').value : 3000);
+    const maxPages = maxEvents > 0 ? Math.ceil(maxEvents / 100) : 0;
+
+    opsState.abortRequested = false;
     btn.disabled = true;
     btn.textContent = 'Caricamento...';
+    if (stopBtn) {
+      stopBtn.disabled = false;
+      stopBtn.textContent = 'Ferma';
+      stopBtn.classList.remove('hidden');
+    }
     setStatus(`Interrogazione Operational Console su ${client.clientName}...`, 'busy');
 
     try {
@@ -1897,9 +1961,18 @@
       const granularity = pickGranularity(interval);
 
       const [rawEvents, aggBuckets] = await Promise.all([
-        queryOperationalEvents(client, interval, 15, serverIds, entityUuid, (cnt) => {
-          setStatus(`Caricamento eventi su ${client.clientName}... (${cnt})`, 'busy');
-        }),
+        queryOperationalEvents(
+          client,
+          interval,
+          maxPages,
+          serverIds,
+          entityUuid,
+          (cnt, page) => {
+            const cap = maxEvents > 0 ? ` / ${maxEvents}` : '';
+            setStatus(`Caricamento eventi su ${client.clientName}... (${cnt}${cap}, pag. ${page})`, 'busy');
+          },
+          () => opsState.abortRequested
+        ),
         queryTrendBuckets(client, interval, serverIds, entityUuid, granularity)
       ]);
 
@@ -1915,13 +1988,20 @@
       $('opsResultCard').classList.remove('hidden');
 
       applyFiltersAndRender();
-      setStatus(`Caricati ${opsState.events.length} eventi.`, 'ok');
+      if (opsState.abortRequested) {
+        setStatus(`Caricamento interrotto: mostrati ${opsState.events.length} eventi scaricati.`, 'ok');
+      } else if (maxPages > 0 && rawEvents.hasMore) {
+        setStatus(`Caricati ${opsState.events.length} eventi (limite ${maxEvents} raggiunto — seleziona "Tutti" per l'intero intervallo).`, 'ok');
+      } else {
+        setStatus(`Caricati ${opsState.events.length} eventi.`, 'ok');
+      }
     } catch (err) {
       setStatus(`Errore: ${err.message}`, 'err');
       app.showAlert(`Errore Operational Console: ${err.message}`, 'error');
     } finally {
       btn.disabled = false;
       btn.textContent = 'Carica Eventi';
+      if (stopBtn) stopBtn.classList.add('hidden');
     }
   }
 
@@ -2112,6 +2192,27 @@
     });
 
     $('opsSearchBtn').addEventListener('click', runSingleClientSearch);
+    if ($('opsStopBtn')) {
+      $('opsStopBtn').addEventListener('click', () => {
+        opsState.abortRequested = true;
+        $('opsStopBtn').disabled = true;
+        $('opsStopBtn').textContent = 'Interruzione...';
+      });
+    }
+    if ($('opsPrevPageBtn')) {
+      $('opsPrevPageBtn').addEventListener('click', () => {
+        if (opsState.tablePage > 1) {
+          opsState.tablePage--;
+          renderTablePage();
+        }
+      });
+    }
+    if ($('opsNextPageBtn')) {
+      $('opsNextPageBtn').addEventListener('click', () => {
+        opsState.tablePage++;
+        renderTablePage();
+      });
+    }
     $('opsScanAllBtn').addEventListener('click', runMultiClientScan);
     $('opsCodeSel').addEventListener('change', async () => {
       if (opsState.events.length) {

@@ -682,6 +682,11 @@
 
           <div class="settings-actions" style="align-items: center;">
             <button type="button" class="gc-btn gc-btn-primary" id="opsSearchBtn">Carica Eventi</button>
+            <select id="opsMaxEventsSel" class="form-select" style="width: auto; min-width: 175px;" title="Limite massimo di eventi da scaricare">
+              <option value="3000" selected>Max 3.000 eventi</option>
+              <option value="0">Tutti (nessun limite)</option>
+            </select>
+            <button type="button" class="gc-btn gc-btn-secondary hidden" id="opsStopBtn">Ferma</button>
             <span id="opsStatus" class="pd-status"></span>
           </div>
         </div>
@@ -794,6 +799,13 @@
               </thead>
               <tbody id="opsTbody"></tbody>
             </table>
+            <div class="ops-pagination-bar hidden" id="opsPaginationBar">
+              <span class="helper-text" id="opsPageInfo">—</span>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsPrevPageBtn">← Precedente</button>
+                <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="opsNextPageBtn">Successiva →</button>
+              </div>
+            </div>
           </div>
 
           <!-- Vista Raggruppata per Codice -->

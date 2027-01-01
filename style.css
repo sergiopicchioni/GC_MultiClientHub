@@ -1896,6 +1896,17 @@ html[data-theme="dark"] .step-badge {
   margin-bottom: 12px;
 }
 
+.ops-pagination-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--neutral-200);
+}
+
 .ops-switch {
   display: inline-flex;
   align-items: center;
