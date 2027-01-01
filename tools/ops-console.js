@@ -1780,16 +1780,6 @@
             window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: auditGuid } }));
           });
           grp.appendChild(btnAudit);
-        } else if (m.currentValue && !isLimitEvent(m) && !/^-?\d+([.,]\d+)?$/.test(m.currentValue.trim())) {
-          const btnAuditName = document.createElement('button');
-          btnAuditName.type = 'button';
-          btnAuditName.className = 'gc-btn gc-btn-secondary btn-xs';
-          btnAuditName.textContent = `Audit "${m.currentValue}"`;
-          btnAuditName.title = 'Cerca questo nome in Audit Explorer (es. oggetto rinominato o eliminato)';
-          btnAuditName.addEventListener('click', () => {
-            window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { query: m.currentValue, typeId: 'Queue' } }));
-          });
-          grp.appendChild(btnAuditName);
         }
 
         if (isLimitEvent(m)) {

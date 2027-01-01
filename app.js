@@ -1347,8 +1347,78 @@
     $('btnRotatePassphrase').addEventListener('click', rotateAdminPassphrase);
   }
 
+  function attachJsonCopyButtons(root = document) {
+    const pres = root.querySelectorAll ? root.querySelectorAll('pre.json-pre') : [];
+    pres.forEach((pre) => {
+      if (pre.dataset.copyBound === '1') return;
+      pre.dataset.copyBound = '1';
+
+      const wrap = document.createElement('div');
+      wrap.className = 'json-pre-wrap';
+      if (pre.parentNode) {
+        pre.parentNode.insertBefore(wrap, pre);
+      }
+      wrap.appendChild(pre);
+
+      const txt = (pre.textContent || '').trim();
+      const isJson = txt.startsWith('{') || txt.startsWith('[');
+      const defaultLabel = isJson ? 'Copia JSON' : 'Copia';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'json-copy-btn';
+      btn.textContent = defaultLabel;
+      btn.addEventListener('click', async () => {
+        const content = pre.textContent || '';
+        let ok = false;
+        try {
+          await navigator.clipboard.writeText(content);
+          ok = true;
+        } catch {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = content;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+          } catch {}
+        }
+        if (ok) {
+          btn.textContent = 'Copiato!';
+          btn.classList.add('copied');
+          setTimeout(() => {
+            btn.textContent = defaultLabel;
+            btn.classList.remove('copied');
+          }, 1800);
+        } else {
+          showAlert('Impossibile copiare negli appunti.', 'warning');
+        }
+      });
+
+      wrap.appendChild(btn);
+    });
+  }
+
+  function initJsonCopyObserver() {
+    attachJsonCopyButtons(document);
+    const obs = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.addedNodes && m.addedNodes.length) {
+          m.addedNodes.forEach((n) => {
+            if (n.nodeType === 1) attachJsonCopyButtons(n);
+          });
+        }
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+  }
+
   async function initApp() {
     initTheme();
+    initJsonCopyObserver();
     populateRegions();
     loadDatatableIdSetting();
     loadProxyUrlSetting();
