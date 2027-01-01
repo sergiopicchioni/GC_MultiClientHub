@@ -23,7 +23,6 @@
           </svg>
           <div>
             <h1>Genesys Cloud Multi-Client Hub</h1>
-            <p>Accesso centralizzato via Org Interna &amp; Data Table per operare su più org clienti</p>
           </div>
         </div>
       </div>
@@ -32,8 +31,12 @@
         <button class="btn topbar-btn-secondary" id="toggleThemeBtn" type="button" title="Cambia tema Chiaro / Scuro">
           Tema Scuro
         </button>
-        <button class="btn topbar-btn-secondary" id="toggleSettingsBtn" type="button" title="Configura Org Interna e Data Table">
-          Impostazioni
+        <button class="btn topbar-btn-secondary btn-icon-gear" id="clientGearBtn" type="button" title="Impostazioni, Master Passphrase e Gestione Data Table" aria-label="Impostazioni, Master Passphrase e Gestione Data Table">
+          <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span class="gear-dot hidden" id="gearPassDot" title="Master Passphrase impostata"></span>
         </button>
         <button class="btn topbar-btn-primary hidden" id="loginHeaderBtn" type="button">
           Accedi
@@ -53,55 +56,9 @@
       </div>
       <div class="agent-pills">
         <span class="gc-pill" id="activeClientPill">Cliente: Nessuno selezionato</span>
-        <span class="gc-pill hidden" id="clientTokenPill">Token Cliente: —</span>
       </div>
     </div>
   </header>
-
-  <!-- Pannello Impostazioni (Org Interna PKCE + Data Table) -->
-  <section class="settings-drawer hidden" id="settingsDrawer">
-    <div class="app-container" style="padding-top: 16px; padding-bottom: 0;">
-      <div class="card settings-card">
-        <div class="card-header-row">
-          <div class="card-title">Impostazioni Org Interna (OAuth 2.0 PKCE) &amp; Data Table</div>
-          <button class="gc-btn gc-btn-secondary btn-sm" type="button" id="closeSettingsBtn">Chiudi</button>
-        </div>
-        <div class="form-grid">
-          <label class="field">
-            <span>Region Org Interna</span>
-            <select id="cfgRegion" class="form-select"></select>
-          </label>
-          <label class="field">
-            <span>OAuth Client ID Interna (PKCE)</span>
-            <input type="text" id="cfgClientId" class="form-input mono" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
-          </label>
-          <label class="field">
-            <span>OAuth Scope (opzionale)</span>
-            <input type="text" id="cfgScope" class="form-input" placeholder="architect:datatable:view organization:readonly..." />
-          </label>
-          <label class="field">
-            <span>Redirect URI (sola lettura)</span>
-            <div class="input-with-btn">
-              <input type="text" id="cfgRedirectUri" class="form-input mono" readonly />
-              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="copyRedirectBtn">Copia</button>
-            </div>
-          </label>
-          <label class="field">
-            <span>Data Table ID (da querystring ?datatableId=...)</span>
-            <input type="text" id="cfgDatatableId" class="form-input mono" readonly placeholder="Passa ?datatableId=... nell'URL" />
-          </label>
-          <label class="field">
-            <span>OAuth Token Proxy URL (opzionale, ?proxyUrl=...)</span>
-            <input type="text" id="cfgProxyUrl" class="form-input mono" placeholder="https://tuo-worker.workers.dev" />
-          </label>
-        </div>
-        <div class="settings-actions">
-          <button class="gc-btn gc-btn-primary" type="button" id="saveSettingsBtn">Salva impostazioni</button>
-          <button class="gc-btn gc-btn-secondary" type="button" id="resetSettingsBtn">Ripristina default</button>
-        </div>
-      </div>
-    </div>
-  </section>
 
   <!-- Main Container -->
   <main class="app-container">
@@ -165,16 +122,6 @@
             <button type="button" class="gc-btn gc-btn-primary" id="connectClientBtn" disabled>
               Connetti al Cliente
             </button>
-            <button type="button" class="gc-btn gc-btn-secondary hidden" id="disconnectClientBtn">
-              Cambia / Svuota
-            </button>
-            <button type="button" class="gc-btn gc-btn-secondary btn-icon-gear" id="clientGearBtn" title="Master Passphrase e Gestione Data Table" aria-label="Master Passphrase e Gestione Data Table">
-              <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-              </svg>
-              <span class="gear-dot hidden" id="gearPassDot" title="Master Passphrase impostata"></span>
-            </button>
           </div>
         </div>
 
@@ -182,13 +129,6 @@
         <div class="recent-clients-wrap hidden" id="recentClientsWrap">
           <div class="recent-clients-label">Clienti recenti</div>
           <div class="recent-clients-grid" id="recentClientsGrid"></div>
-        </div>
-
-        <div class="client-meta-strip hidden" id="clientMetaStrip">
-          <span><strong>Ambiente:</strong> <span id="metaEnv" class="env-badge">—</span></span>
-          <span><strong>Region:</strong> <span id="metaRegion" class="mono">—</span></span>
-          <span><strong>Client ID:</strong> <span id="metaClientId" class="mono">—</span></span>
-          <span><strong>Stato Secret:</strong> <span id="metaSecretState">—</span></span>
         </div>
 
         <div class="cors-banner hidden" id="corsBanner">
@@ -701,7 +641,7 @@
           <details class="ops-collapsible-card" id="opsMultiDetails" open>
             <summary class="card-header-row ops-collapsible-summary">
               <div>
-                <div class="card-title">Morning Check Multi-Cliente (Ultime 24h)</div>
+                <div class="card-title">Check Multi-Cliente (Ultime 24h)</div>
                 <div class="card-subtitle">Riepilogo rapido eventi operativi su tutti i clienti attivi.</div>
               </div>
               <span class="ops-collapse-chevron" aria-hidden="true">▾</span>
@@ -977,11 +917,11 @@
     </div>
   </main>
 
-  <!-- Layer Ingranaggio: Master Passphrase & Gestione Data Table -->
+  <!-- Layer Ingranaggio: Impostazioni, Master Passphrase & Gestione Data Table -->
   <div id="gearLayerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gearLayerTitle">
-    <div class="modal-dialog" style="max-width: 520px;">
+    <div class="modal-dialog" style="max-width: 680px;">
       <div class="modal-header">
-        <h3 id="gearLayerTitle">Master Passphrase &amp; Gestione Tabella</h3>
+        <h3 id="gearLayerTitle">Impostazioni, Master Passphrase &amp; Gestione Tabella</h3>
         <button type="button" class="modal-close" id="gearLayerCloseBtn" aria-label="Chiudi">×</button>
       </div>
       <div class="modal-body">
@@ -991,7 +931,7 @@
           <span class="helper-text" style="margin-top: 6px;">Salvata solo nella sessione corrente del browser per decifrare i client secret cifrati.</span>
         </div>
 
-        <div style="padding-top: 14px; border-top: 1px solid var(--neutral-200); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div style="padding: 14px 0; border-top: 1px solid var(--neutral-200); border-bottom: 1px solid var(--neutral-200); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
           <div>
             <div style="font-weight: 600; font-size: 13.5px; color: var(--neutral-900);">Gestione Data Table</div>
             <div class="helper-text">Aggiungi, modifica, elimina clienti o ruota la Master Passphrase.</div>
@@ -999,6 +939,36 @@
           <button type="button" class="gc-btn gc-btn-primary btn-sm" id="gearOpenAdminBtn">
             Gestisci Data Table
           </button>
+        </div>
+
+        <div style="font-weight: 600; font-size: 13.5px; color: var(--neutral-900); margin-bottom: 10px;">
+          Impostazioni Org Interna (OAuth 2.0 PKCE) &amp; Data Table
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>Region Org Interna</span>
+            <select id="cfgRegion" class="form-select"></select>
+          </label>
+          <label class="field">
+            <span>OAuth Client ID Interna (PKCE)</span>
+            <input type="text" id="cfgClientId" class="form-input mono" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+          </label>
+          <label class="field">
+            <span>OAuth Scope (opzionale)</span>
+            <input type="text" id="cfgScope" class="form-input" placeholder="architect:datatable:view organization:readonly..." />
+          </label>
+          <label class="field">
+            <span>Data Table ID (da querystring ?datatableId=...)</span>
+            <input type="text" id="cfgDatatableId" class="form-input mono" readonly placeholder="Passa ?datatableId=... nell'URL" />
+          </label>
+          <label class="field" style="grid-column: 1 / -1;">
+            <span>OAuth Token Proxy URL (opzionale, ?proxyUrl=...)</span>
+            <input type="text" id="cfgProxyUrl" class="form-input mono" placeholder="https://tuo-worker.workers.dev" />
+          </label>
+        </div>
+        <div class="settings-actions">
+          <button class="gc-btn gc-btn-primary" type="button" id="saveSettingsBtn">Salva impostazioni</button>
+          <button class="gc-btn gc-btn-secondary" type="button" id="resetSettingsBtn">Ripristina default</button>
         </div>
       </div>
     </div>

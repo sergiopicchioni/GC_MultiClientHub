@@ -2109,6 +2109,7 @@
           openBtn.className = 'gc-btn gc-btn-secondary btn-xs';
           openBtn.textContent = 'Apri';
           openBtn.addEventListener('click', () => {
+            if ($('opsMultiDetails')) $('opsMultiDetails').open = false;
             app.selectClientByKey(client.key);
             // Reset filtri per mostrare esattamente tutti gli eventi conteggiati dallo scan
             opsState.activePreset = 'ALL';

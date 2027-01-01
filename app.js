@@ -133,6 +133,7 @@
   function openGearLayer(focusPassphrase = false) {
     const modal = $('gearLayerModal');
     if (!modal) return;
+    syncSettingsUI();
     modal.classList.remove('hidden');
     if (focusPassphrase && $('masterKeyInput')) {
       setTimeout(() => $('masterKeyInput').focus(), 30);
@@ -303,7 +304,6 @@
     $('cfgRegion').value = cfg.region || 'mypurecloud.ie';
     $('cfgClientId').value = cfg.clientId || '';
     $('cfgScope').value = cfg.scope || '';
-    $('cfgRedirectUri').value = cfg.redirectUri || '';
     $('cfgDatatableId').value = dtId;
     $('cfgProxyUrl').value = proxyUrl;
 
@@ -315,10 +315,11 @@
   }
 
   function toggleSettings(open) {
-    const drawer = $('settingsDrawer');
-    const shouldOpen = open !== undefined ? open : drawer.classList.contains('hidden');
-    drawer.classList.toggle('hidden', !shouldOpen);
-    if (shouldOpen) syncSettingsUI();
+    const modal = $('gearLayerModal');
+    if (!modal) return;
+    const shouldOpen = open !== undefined ? open : modal.classList.contains('hidden');
+    if (shouldOpen) openGearLayer(false);
+    else closeGearLayer();
   }
 
   // =========================================================================
@@ -506,6 +507,15 @@
     renderRecentClients();
   }
 
+  function removeRecentClient(key) {
+    if (!key) return;
+    const list = loadRecentClientKeys().filter((k) => k !== key);
+    try {
+      localStorage.setItem(RECENT_CLIENTS_KEY, JSON.stringify(list));
+    } catch {}
+    renderRecentClients();
+  }
+
   function renderRecentClients() {
     const wrap = $('recentClientsWrap');
     const grid = $('recentClientsGrid');
@@ -552,6 +562,18 @@
 
       metaEl.appendChild(envSpan);
       metaEl.appendChild(regSpan);
+
+      const rmBtn = document.createElement('span');
+      rmBtn.className = 'recent-client-remove';
+      rmBtn.title = 'Rimuovi dai recenti';
+      rmBtn.setAttribute('aria-label', `Rimuovi ${c.clientName} dai recenti`);
+      rmBtn.textContent = '×';
+      rmBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeRecentClient(c.key);
+      });
+
+      btn.appendChild(rmBtn);
       btn.appendChild(nameEl);
       btn.appendChild(metaEl);
 
@@ -583,26 +605,13 @@
     $('connectClientBtn').disabled = !client;
 
     if (!client) {
-      $('clientMetaStrip').classList.add('hidden');
       $('activeClientPill').className = 'gc-pill';
       $('activeClientPill').textContent = 'Cliente: Nessuno selezionato';
-      $('clientTokenPill').classList.add('hidden');
-      $('disconnectClientBtn').classList.add('hidden');
       $('pdClientGuardPill').className = 'gc-pill';
       $('pdClientGuardPill').textContent = 'Richiede connessione cliente';
+      renderRecentClients();
       return;
     }
-
-    $('clientMetaStrip').classList.remove('hidden');
-    const envEl = $('metaEnv');
-    envEl.textContent = client.env || 'N/D';
-    envEl.className = 'env-badge ' + (client.env || '').toLowerCase();
-
-    $('metaRegion').textContent = client.region || '—';
-    $('metaClientId').textContent = client.clientId || '—';
-    $('metaSecretState').textContent = !client.clientSecret
-      ? 'Mancante'
-      : (client.isEncrypted ? 'Cifrato (AES-GCM)' : 'Presente (chiaro)');
 
     const cached = getCachedClientToken(client);
     if (cached) {
@@ -618,17 +627,11 @@
     if (connected) {
       $('activeClientPill').className = 'gc-pill gc-pill-online';
       $('activeClientPill').textContent = `Cliente: ${client.clientName}${envTag}`;
-      $('clientTokenPill').classList.remove('hidden');
-      $('clientTokenPill').className = 'gc-pill gc-pill-online';
-      $('clientTokenPill').textContent = `Token OK (${client.region})`;
-      $('disconnectClientBtn').classList.remove('hidden');
       $('pdClientGuardPill').className = 'gc-pill gc-pill-online';
       $('pdClientGuardPill').textContent = `Pronto su ${client.clientName}`;
     } else {
       $('activeClientPill').className = 'gc-pill gc-pill-warning';
       $('activeClientPill').textContent = `Cliente selezionato: ${client.clientName}${envTag} (non connesso)`;
-      $('clientTokenPill').classList.add('hidden');
-      $('disconnectClientBtn').classList.add('hidden');
       $('pdClientGuardPill').className = 'gc-pill gc-pill-warning';
       $('pdClientGuardPill').textContent = 'Premi "Connetti al Cliente"';
     }
@@ -1214,18 +1217,7 @@
       try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch {}
       window.dispatchEvent(new CustomEvent('mc:theme-changed', { detail: { theme: next } }));
     });
-    $('toggleSettingsBtn').addEventListener('click', () => toggleSettings());
-    $('closeSettingsBtn').addEventListener('click', () => toggleSettings(false));
     $('authOpenSettingsBtn').addEventListener('click', () => toggleSettings(true));
-
-    $('copyRedirectBtn').addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText($('cfgRedirectUri').value);
-        showAlert('Redirect URI copiato negli appunti.', 'success');
-      } catch {
-        showAlert('Impossibile copiare automaticamente.', 'warning');
-      }
-    });
 
     $('saveSettingsBtn').addEventListener('click', async () => {
       gcAuth.setConfig({
@@ -1319,17 +1311,9 @@
       }
     });
 
-    $('disconnectClientBtn').addEventListener('click', () => {
-      if (state.selectedClient) {
-        delete state.clientTokens[state.selectedClient.key];
-        setClientConnectedUI(state.selectedClient, false);
-        renderRecentClients();
-      }
-    });
-
-    // Layer Ingranaggio (Master Passphrase + Admin Data Table)
+    // Layer Ingranaggio (Master Passphrase + Admin Data Table + Impostazioni)
     if ($('clientGearBtn')) {
-      $('clientGearBtn').addEventListener('click', () => openGearLayer(true));
+      $('clientGearBtn').addEventListener('click', () => openGearLayer(false));
     }
     if ($('gearLayerCloseBtn')) {
       $('gearLayerCloseBtn').addEventListener('click', closeGearLayer);
