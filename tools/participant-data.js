@@ -430,6 +430,7 @@
       let conv = null;
       let source = '';
       let derivedInterval = null;
+      let fallbackRtConv = null;
 
       // 1. Real-time API (entro ~60gg)
       if (mode === 'realtime' || mode === 'auto') {
@@ -438,11 +439,14 @@
           if (mode === 'realtime' || hasAnyAttributes(rtConv)) {
             conv = rtConv;
             source = 'Real-time API';
-          } else if (rtConv.conversationStart) {
-            // Risposta senza attributes: usa startTime per costruire lo slot del Job
-            const stMs = new Date(rtConv.conversationStart).getTime();
-            if (!isNaN(stMs)) {
-              derivedInterval = `${new Date(stMs - 3600000).toISOString()}/${new Date(stMs + 48 * 3600000).toISOString()}`;
+          } else {
+            fallbackRtConv = rtConv;
+            if (rtConv.conversationStart) {
+              // Risposta senza attributes: usa startTime per costruire lo slot del Job
+              const stMs = new Date(rtConv.conversationStart).getTime();
+              if (!isNaN(stMs)) {
+                derivedInterval = `${new Date(stMs - 3600000).toISOString()}/${new Date(stMs + 48 * 3600000).toISOString()}`;
+              }
             }
           }
         } catch (rtErr) {
@@ -451,7 +455,7 @@
       }
 
       // 2. Sync Analytics Query (ultimi 30 giorni)
-      if (!conv && mode === 'auto' && !derivedInterval) {
+      if (!conv && mode === 'auto') {
         checkCancel();
         try {
           const syncConv = await fetchAnalyticsSync30Days(convId);
@@ -488,6 +492,11 @@
             }
           }
         }
+      }
+
+      if (!conv && fallbackRtConv) {
+        conv = fallbackRtConv;
+        source = 'Real-time API (nessun participant data)';
       }
 
       if (!conv) {
