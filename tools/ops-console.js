@@ -946,9 +946,16 @@
         });
       }
 
-      if (item.actionCallCommonModule && Array.isArray(item.actionCallCommonModule.execution)) {
-        const cmInput = (item.actionCallCommonModule.inputData && item.actionCallCommonModule.inputData.commonModule) || {};
-        hits.push(...findEventErrorsInExecution(item.actionCallCommonModule.execution, cmInput));
+      for (const k of Object.keys(item)) {
+        if (k === 'eventError' || k === 'dateTime') continue;
+        const val = item[k];
+        if (!val || typeof val !== 'object') continue;
+        if (Array.isArray(val.execution)) {
+          const nextCm = k === 'actionCallCommonModule'
+            ? ((val.inputData && val.inputData.commonModule) || commonModuleCtx)
+            : commonModuleCtx;
+          hits.push(...findEventErrorsInExecution(val.execution, nextCm));
+        }
       }
     }
     return hits;
@@ -1002,7 +1009,8 @@
         || (typeof node.exp === 'string' && node.exp.trim())
         || '';
 
-      if (exprText && (node.__type === 'Expression' || 'exp' in node || path.endsWith('expression') || path.endsWith('value'))) {
+      const isConfigExpr = Boolean(node.config && typeof node.config === 'object');
+      if (exprText && (node.__type === 'Expression' || 'exp' in node || isConfigExpr || path.endsWith('expression') || path.endsWith('value'))) {
         const key = `${nextVarHint || ''}::${exprText}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -1095,6 +1103,21 @@
       const sampleVar = (notSetVars[0] && notSetVars[0].name) || (varInfos[0] && varInfos[0].name) || 'Flow.MiaVariabile';
       return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> l'espressione ha ricevuto un valore <code>NOT_SET</code>${param}.${varListHtml} <strong>Correzione suggerita:</strong> imposta un valore iniziale (es. <code>0</code> o default) oppure proteggi l'espressione con <code>If(IsNotSetOrEmpty(${escapeHtml(sampleVar)}), ..., ...)</code>.</span></div>`;
     }
+    if (/Value\.NotAllowed$/i.test(reason)) {
+      if (ctx && ctx.parameter === 'index') {
+        return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> indice non valido o fuori dai limiti in <code>GetAt(...)</code> (<code>param: index</code>). Verifica che l'indice sia <code>&gt;= 0</code> e minore di <code>Count(collezione)</code> prima di accedere all'elemento.</span></div>`;
+      }
+      if (ctx && ctx.parameter === 'jsonArray') {
+        return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> valore non valido per <code>ToJsonCollection(...)</code> (<code>param: jsonArray</code>). La proprietà JSON è assente, <code>null</code> o non è un array JSON: proteggi con <code>IsJsonArray(...)</code> o <code>IsNotSetOrEmpty(...)</code>.</span></div>`;
+      }
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> valore non ammesso dall'espressione${param}. Controlla tipo, formato o valore nullo degli operandi.</span></div>`;
+    }
+    if (/LimitExceeded\.ExecutionTime/i.test(reason)) {
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> superato il tempo massimo di esecuzione del Flow/Workflow (es. loop con <code>Wait</code> o <code>trimDurationNearMaxRunningTime=false</code>). Riduci il numero di iterazioni o abilita il trim / usa un trigger schedulato esterno.</span></div>`;
+    }
+    if (/LimitExceeded\.Value\.Max/i.test(reason)) {
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> un valore o indice ha superato il limite massimo consentito${param}. Verifica contatori di loop o limiti della collezione.</span></div>`;
+    }
     if (/DivideByZero|DivisionByZero/i.test(reason)) {
       return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> divisione per zero${param}. Verifica il divisore prima del calcolo (es. <code>If(denom == 0, 0, num / denom)</code>).</span></div>`;
     }
@@ -1117,8 +1140,12 @@
         const label = `${actKey}${act.actionName ? `: ${act.actionName}` : ''}${act.actionId ? ` (${act.actionId})` : ''}`;
         counts.set(label, (counts.get(label) || 0) + 1);
       }
-      if (item.actionCallCommonModule && Array.isArray(item.actionCallCommonModule.execution)) {
-        detectActionLoops(item.actionCallCommonModule.execution, counts);
+      for (const k of Object.keys(item)) {
+        if (k === 'dateTime') continue;
+        const val = item[k];
+        if (val && typeof val === 'object' && Array.isArray(val.execution)) {
+          detectActionLoops(val.execution, counts);
+        }
       }
     }
     return counts;
@@ -1566,6 +1593,8 @@
       </div>
       ${meta.description ? `<div class="alert alert-info" style="margin-bottom: 12px;"><span><strong>Event Catalog:</strong> ${escapeHtml(meta.description)}</span></div>` : ''}
       ${limitEvt ? `<div class="alert alert-warning" style="margin-bottom: 12px;"><span><strong>Suggerimento LIMIT:</strong> cerca il nome limite <code>${escapeHtml(meta.entityName || 'entityName')}</code> nella documentazione <a href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a> e verifica con Rate Limits Aggregates se l'evento è legato a un singolo <code>entityId</code> o è un picco isolato.</span></div>` : ''}
+      ${String(meta.defId || '').toUpperCase() === 'TRANSCRIPTION-0002' ? `<div class="alert alert-warning" style="margin-bottom: 12px;"><span><strong>Suggerimento TRANSCRIPTION:</strong> la trascrizione vocale è attiva su un flow/coda/trunk con un dialetto/lingua non supportato da Genesys Cloud Voice Transcription. Verifica le impostazioni di lingua del flow (<code>Supported Languages</code>) o disabilita la trascrizione per quel flusso.</span></div>` : ''}
+      ${String(meta.defId || '').toUpperCase() === 'TELEPHONY-0006' ? `<div class="alert alert-warning" style="margin-bottom: 12px;"><span><strong>Suggerimento TELEPHONY-0006:</strong> timeout durante il tentativo di chiamata in uscita (<code>Dial Attempt Timeout</code>). Controlla trunk/SBC/carrier o raggiungibilità del numero chiamato con <strong>Analizza WebRTC / Agente</strong>.</span></div>` : ''}
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;" id="detailModalActions">
         <a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(eventCatalogUrl(meta.defId))}" target="_blank" rel="noopener noreferrer">Scheda Event Catalog ↗</a>
         ${limitEvt ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${ORG_LIMITS_DOC_URL}" target="_blank" rel="noopener noreferrer">Organization Limits ↗</a>` : ''}
