@@ -1653,7 +1653,38 @@
     return null;
   }
 
-  async function runGuidedSearch() {
+  function getGuidedInterval() {
+    const win = $('pdGuideWindow').value;
+    if (win === 'day') {
+      const dateStr = $('pdGuideDayDate').value;
+      if (!dateStr) throw new Error('Seleziona un giorno specifico.');
+      const tFrom = $('pdGuideDayFrom').value || '00:00';
+      const tTo = $('pdGuideDayTo').value || '23:59';
+      const from = new Date(`${dateStr}T${tFrom}:00`);
+      const to = new Date(`${dateStr}T${tTo}:59.999`);
+      if (isNaN(from.getTime()) || isNaN(to.getTime()) || from >= to) {
+        throw new Error('Intervallo orario non valido ("Dalle" deve essere precedente ad "Alle").');
+      }
+      return `${from.toISOString()}/${to.toISOString()}`;
+    }
+    if (win === 'custom') {
+      const fromVal = $('pdGuideFrom').value;
+      const toVal = $('pdGuideTo').value;
+      if (!fromVal || !toVal) throw new Error('Specifica sia "Da" che "A" per l\'intervallo personalizzato.');
+      const from = new Date(fromVal);
+      const to = new Date(toVal);
+      if (isNaN(from.getTime()) || isNaN(to.getTime()) || from >= to) {
+        throw new Error('Intervallo personalizzato non valido.');
+      }
+      return `${from.toISOString()}/${to.toISOString()}`;
+    }
+    const daysMap = { '24h': 1, '48h': 2, '72h': 3, '7d': 7 };
+    return daysInterval(daysMap[win] || 1, 0);
+  }
+
+  async function runGuidedSearch(pageArg = 1) {
+    const pageNumber = typeof pageArg === 'number' && pageArg >= 1 ? pageArg : 1;
+    const pageSize = 25;
     const app = window.MultiClientApp;
     const client = app.getActiveClient();
     if (!client) {
@@ -1665,21 +1696,22 @@
     const dnis = $('pdGuideDnis').value.trim();
     const userTxt = $('pdGuideUser').value.trim();
     const queueTxt = $('pdGuideQueue').value.trim();
-    const win = $('pdGuideWindow').value;
 
-    if (!ani && !dnis && !userTxt && !queueTxt) {
-      setGuideStatus('Inserisci almeno un criterio (ANI, DNIS, Utente o Coda).', 'err');
+    let interval;
+    try {
+      interval = getGuidedInterval();
+    } catch (err) {
+      setGuideStatus(err.message, 'err');
       return;
     }
-
-    const daysMap = { '24h': 1, '48h': 2, '72h': 3, '7d': 7 };
-    const interval = daysInterval(daysMap[win] || 1, 0);
 
     const btn = $('pdGuideSearchBtn');
     const resultsBox = $('pdGuideResults');
     btn.disabled = true;
-    resultsBox.classList.add('hidden');
-    resultsBox.textContent = '';
+    if (pageNumber === 1) {
+      resultsBox.classList.add('hidden');
+      resultsBox.textContent = '';
+    }
 
     try {
       const predicates = [];
@@ -1763,19 +1795,24 @@
       if (predicates.length) segmentFilters.push({ type: 'and', predicates });
       orFilters.forEach((f) => segmentFilters.push(f));
 
-      setGuideStatus('Ricerca conversazioni su Analytics...', 'busy');
+      setGuideStatus(`Ricerca conversazioni su Analytics (pag. ${pageNumber})...`, 'busy');
+      const queryPayload = {
+        interval,
+        order: 'desc',
+        orderBy: 'conversationStart',
+        paging: { pageSize, pageNumber }
+      };
+      if (segmentFilters.length) {
+        queryPayload.segmentFilters = segmentFilters;
+      }
+
       const res = await app.clientApiFetch('/api/v2/analytics/conversations/details/query', {
         method: 'POST',
-        body: JSON.stringify({
-          interval,
-          order: 'desc',
-          orderBy: 'conversationStart',
-          paging: { pageSize: 25, pageNumber: 1 },
-          segmentFilters
-        })
+        body: JSON.stringify(queryPayload)
       });
 
       const list = (res && res.conversations) || [];
+      const totalHits = res && res.totalHits != null ? Number(res.totalHits) : null;
       if (!list.length) {
         setGuideStatus('Nessuna conversazione trovata nella finestra selezionata.', '');
         return;
@@ -1794,8 +1831,10 @@
         app.resolveQueueNames(client, qIds)
       ]);
 
-      setGuideStatus(`Trovate ${list.length} conversazioni.`, 'ok');
-      renderGuidedResults(list, uMap || {}, qMap || {});
+      const totalPages = totalHits != null ? Math.max(1, Math.ceil(totalHits / pageSize)) : null;
+      const hitLabel = totalHits != null ? `${totalHits} totali` : `${list.length} in pagina`;
+      setGuideStatus(`Trovate ${hitLabel} (pagina ${pageNumber}${totalPages ? ` di ${totalPages}` : ''}).`, 'ok');
+      renderGuidedResults(list, uMap || {}, qMap || {}, { pageNumber, pageSize, totalHits, totalPages });
     } catch (e) {
       setGuideStatus(`Errore: ${e.message}`, 'err');
     } finally {
@@ -1803,7 +1842,7 @@
     }
   }
 
-  function renderGuidedResults(list, uMap, qMap) {
+  function renderGuidedResults(list, uMap, qMap, paging = null) {
     const box = $('pdGuideResults');
     box.textContent = '';
 
@@ -1877,6 +1916,31 @@
       ])]),
       tbody
     ]));
+
+    if (paging) {
+      const { pageNumber, pageSize, totalHits, totalPages } = paging;
+      const hasPrev = pageNumber > 1;
+      const hasNext = totalPages ? pageNumber < totalPages : list.length >= pageSize;
+      if (hasPrev || hasNext) {
+        const infoText = totalPages
+          ? `Pagina ${pageNumber} di ${totalPages} (${totalHits} conversazioni)`
+          : `Pagina ${pageNumber}`;
+        const prevBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-sm', text: '← Precedente' });
+        prevBtn.disabled = !hasPrev;
+        prevBtn.addEventListener('click', () => runGuidedSearch(pageNumber - 1));
+
+        const nextBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-sm', text: 'Successiva →' });
+        nextBtn.disabled = !hasNext;
+        nextBtn.addEventListener('click', () => runGuidedSearch(pageNumber + 1));
+
+        const pagBar = el('div', { class: 'ops-pagination-bar' }, [
+          el('span', { class: 'helper-text', text: infoText }),
+          el('div', { style: 'display:flex; gap:8px; align-items:center;' }, [prevBtn, nextBtn])
+        ]);
+        box.appendChild(pagBar);
+      }
+    }
+
     box.classList.remove('hidden');
   }
 
@@ -2220,6 +2284,15 @@
     const now = new Date();
     $('pdPeriodTo').value = toLocalInput(now);
     $('pdPeriodFrom').value = toLocalInput(new Date(now.getTime() - 7 * 86400000));
+    $('pdGuideDayDate').value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    $('pdGuideTo').value = toLocalInput(now);
+    $('pdGuideFrom').value = toLocalInput(new Date(now.getTime() - 86400000));
+
+    $('pdGuideWindow').addEventListener('change', () => {
+      const val = $('pdGuideWindow').value;
+      $('pdGuideDayBox').classList.toggle('hidden', val !== 'day');
+      $('pdGuideCustomBox').classList.toggle('hidden', val !== 'custom');
+    });
 
     $('pdModeSel').addEventListener('change', () => {
       const isRt = $('pdModeSel').value === 'realtime';
@@ -2259,10 +2332,10 @@
     });
     $('pdDownloadJsonBtn').addEventListener('click', downloadJson);
 
-    $('pdGuideSearchBtn').addEventListener('click', runGuidedSearch);
+    $('pdGuideSearchBtn').addEventListener('click', () => runGuidedSearch(1));
     ['pdGuideAni', 'pdGuideDnis', 'pdGuideUser', 'pdGuideQueue'].forEach((id) => {
       $(id).addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') runGuidedSearch();
+        if (e.key === 'Enter') runGuidedSearch(1);
       });
     });
 

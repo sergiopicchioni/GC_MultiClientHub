@@ -28,8 +28,7 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="btn topbar-btn-secondary" id="toggleThemeBtn" type="button" title="Cambia tema Chiaro / Scuro">
-          Tema Scuro
+        <button class="btn topbar-btn-secondary btn-icon-gear" id="toggleThemeBtn" type="button" title="Passa a tema scuro" aria-label="Cambia tema Chiaro / Scuro">
         </button>
         <button class="btn topbar-btn-secondary btn-icon-gear" id="clientGearBtn" type="button" title="Impostazioni, Master Passphrase e Gestione Data Table" aria-label="Impostazioni, Master Passphrase e Gestione Data Table">
           <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -105,35 +104,41 @@
 
       <!-- Barra selezione Cliente (sempre visibile sopra i tool) -->
       <section class="card client-bar-card">
-        <div class="client-bar-grid">
-          <div class="field">
-            <label for="clientSelect">Cliente attivo (da Data Table)</label>
-            <div class="input-with-btn">
-              <select id="clientSelect" class="form-select">
-                <option value="">— Seleziona un cliente —</option>
-              </select>
-              <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="reloadClientsBtn" title="Ricarica righe dalla Data Table">
-                Ricarica
+        <details class="ops-collapsible-card" id="clientBarDetails" open>
+          <summary class="card-header-row ops-collapsible-summary" style="margin-bottom: 10px;">
+            <div class="card-title" style="font-size: 14px;">Cliente attivo &amp; Clienti recenti</div>
+            <span class="ops-collapse-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="client-bar-grid">
+            <div class="field">
+              <label for="clientSelect">Cliente attivo (da Data Table)</label>
+              <div class="input-with-btn">
+                <select id="clientSelect" class="form-select">
+                  <option value="">— Seleziona un cliente —</option>
+                </select>
+                <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="reloadClientsBtn" title="Ricarica righe dalla Data Table">
+                  Ricarica
+                </button>
+              </div>
+            </div>
+
+            <div class="client-bar-actions">
+              <button type="button" class="gc-btn gc-btn-primary" id="connectClientBtn" disabled>
+                Connetti al Cliente
               </button>
             </div>
           </div>
 
-          <div class="client-bar-actions">
-            <button type="button" class="gc-btn gc-btn-primary" id="connectClientBtn" disabled>
-              Connetti al Cliente
-            </button>
+          <!-- Card Clienti Recentemente Utilizzati -->
+          <div class="recent-clients-wrap hidden" id="recentClientsWrap">
+            <div class="recent-clients-label">Clienti recenti</div>
+            <div class="recent-clients-grid" id="recentClientsGrid"></div>
           </div>
-        </div>
 
-        <!-- Card Clienti Recentemente Utilizzati -->
-        <div class="recent-clients-wrap hidden" id="recentClientsWrap">
-          <div class="recent-clients-label">Clienti recenti</div>
-          <div class="recent-clients-grid" id="recentClientsGrid"></div>
-        </div>
-
-        <div class="cors-banner hidden" id="corsBanner">
-          <strong>Connessione OAuth Cliente bloccata dal browser (CORS):</strong> l'endpoint <code>login.&lt;region&gt;/oauth/token</code> per <code>client_credentials</code> non invia header CORS. Attiva l'estensione <strong>CORS Unblock</strong> nel browser e riprova.
-        </div>
+          <div class="cors-banner hidden" id="corsBanner">
+            <strong>Connessione OAuth Cliente bloccata dal browser (CORS):</strong> l'endpoint <code>login.&lt;region&gt;/oauth/token</code> per <code>client_credentials</code> non invia header CORS. Attiva l'estensione <strong>CORS Unblock</strong> nel browser e riprova.
+          </div>
+        </details>
       </section>
 
       <!-- Barra Multi-Tab per i diversi Tool -->
@@ -217,7 +222,7 @@
           </details>
 
           <details class="pd-advanced" id="pdGuidedDetails">
-            <summary>Non hai l'UUID? Ricerca guidata (ANI, DNIS, Utente, Coda)</summary>
+            <summary>Non hai l'UUID? Ricerca guidata / per Timeframe (ANI, DNIS, Utente, Coda o Data/Ora)</summary>
             <div class="form-grid" style="margin-top: 12px;">
               <label class="field">
                 <span>ANI (Chiamante)</span>
@@ -242,7 +247,33 @@
                   <option value="48h">Ultime 48 ore</option>
                   <option value="72h">Ultime 72 ore</option>
                   <option value="7d">Ultimi 7 giorni</option>
+                  <option value="day">Giorno specifico (dalle / alle)...</option>
+                  <option value="custom">Intervallo personalizzato (Da / A)...</option>
                 </select>
+              </label>
+            </div>
+            <div class="form-grid hidden" id="pdGuideDayBox" style="margin-top: 10px;">
+              <label class="field">
+                <span>Giorno *</span>
+                <input type="date" id="pdGuideDayDate" class="form-input" />
+              </label>
+              <label class="field">
+                <span>Dalle (ora)</span>
+                <input type="time" id="pdGuideDayFrom" class="form-input" value="00:00" />
+              </label>
+              <label class="field">
+                <span>Alle (ora)</span>
+                <input type="time" id="pdGuideDayTo" class="form-input" value="23:59" />
+              </label>
+            </div>
+            <div class="form-grid hidden" id="pdGuideCustomBox" style="margin-top: 10px;">
+              <label class="field">
+                <span>Da</span>
+                <input type="datetime-local" id="pdGuideFrom" class="form-input" />
+              </label>
+              <label class="field">
+                <span>A</span>
+                <input type="datetime-local" id="pdGuideTo" class="form-input" />
               </label>
             </div>
             <div class="settings-actions" style="margin-top: 10px; align-items: center;">
