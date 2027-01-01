@@ -688,27 +688,30 @@
 
         <!-- Scan Multi-Cliente -->
         <div class="card hidden" id="opsMultiCard">
-          <div class="card-header-row">
-            <div>
-              <div class="card-title">Morning Check Multi-Cliente (Ultime 24h)</div>
-              <div class="card-subtitle">Riepilogo rapido eventi operativi su tutti i clienti attivi.</div>
+          <details class="ops-collapsible-card" id="opsMultiDetails" open>
+            <summary class="card-header-row ops-collapsible-summary">
+              <div>
+                <div class="card-title">Morning Check Multi-Cliente (Ultime 24h)</div>
+                <div class="card-subtitle">Riepilogo rapido eventi operativi su tutti i clienti attivi.</div>
+              </div>
+              <span class="ops-collapse-chevron" aria-hidden="true">▾</span>
+            </summary>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Cliente</th>
+                    <th>Env</th>
+                    <th>Region</th>
+                    <th>Eventi 24h</th>
+                    <th>Top Codice</th>
+                    <th>Azioni</th>
+                  </tr>
+                </thead>
+                <tbody id="opsMultiTbody"></tbody>
+              </table>
             </div>
-          </div>
-          <div class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Cliente</th>
-                  <th>Env</th>
-                  <th>Region</th>
-                  <th>Eventi 24h</th>
-                  <th>Top Codice</th>
-                  <th>Azioni</th>
-                </tr>
-              </thead>
-              <tbody id="opsMultiTbody"></tbody>
-            </table>
-          </div>
+          </details>
         </div>
 
         <!-- Risultati Cliente Attivo -->
