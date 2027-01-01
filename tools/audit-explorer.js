@@ -1554,6 +1554,17 @@
       if (e.target === $('detailModal')) $('detailModal').classList.add('hidden');
     });
 
+    window.addEventListener('mc:client-changed', () => {
+      auditState.searchResults = [];
+      auditState.selectedObject = null;
+      auditState.auditEvents = [];
+      auditState.filteredEvents = [];
+      $('step2Card').classList.add('hidden');
+      $('selectedObjectBox').classList.add('hidden');
+      $('step3Card').classList.add('hidden');
+      updateStepper(1);
+    });
+
     window.addEventListener('mc:open-audit', (e) => {
       const guid = e.detail && e.detail.guid;
       const query = e.detail && e.detail.query;

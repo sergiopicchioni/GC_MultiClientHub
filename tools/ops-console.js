@@ -1626,9 +1626,25 @@
         ${client ? `<a class="gc-btn gc-btn-secondary btn-sm" href="${escapeHtml(gcUrl)}" target="_blank" rel="noopener noreferrer">Apri Operational Console su Genesys ↗</a>` : ''}
       </div>
       <div id="telAnalysisBox" class="hidden" style="margin-bottom: 14px;"></div>
-      <div style="margin-bottom: 8px; font-weight: 700; font-size: 13px;">Payload JSON</div>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom: 8px;">
+        <span style="font-weight: 700; font-size: 13px;">Payload JSON</span>
+        <button type="button" class="gc-btn gc-btn-secondary btn-xs" id="opsCopyPayloadBtn">Copia JSON</button>
+      </div>
       <pre class="json-pre">${escapeHtml(JSON.stringify(meta.raw, null, 2))}</pre>
     `;
+    const copyPayloadBtn = $('opsCopyPayloadBtn');
+    if (copyPayloadBtn) {
+      copyPayloadBtn.addEventListener('click', async () => {
+        const jsonStr = JSON.stringify(meta.raw, null, 2);
+        try {
+          await navigator.clipboard.writeText(jsonStr);
+          copyPayloadBtn.textContent = 'Copiato!';
+          setTimeout(() => { copyPayloadBtn.textContent = 'Copia JSON'; }, 1800);
+        } catch {
+          window.MultiClientApp.showAlert('Impossibile copiare il JSON negli appunti.', 'warning');
+        }
+      });
+    }
     if (limitEvt) {
       const rlBtn = document.createElement('button');
       rlBtn.type = 'button';
@@ -2232,6 +2248,20 @@
     });
     $('opsExportCsvBtn').addEventListener('click', exportCsv);
     $('opsExportJsonBtn').addEventListener('click', exportJson);
+
+    window.addEventListener('mc:client-changed', () => {
+      opsState.events = [];
+      opsState.filtered = [];
+      opsState.sortedEvents = [];
+      opsState.tablePage = 1;
+      opsState.lastAggBuckets = null;
+      opsState.lastTrendData = null;
+      $('opsResultCard').classList.add('hidden');
+      $('opsTbody').textContent = '';
+      $('opsGroupedTbody').textContent = '';
+      $('opsPaginationBar').classList.add('hidden');
+      setStatus('', '');
+    });
 
     window.addEventListener('mc:open-ops', (e) => {
       const detail = e.detail || {};

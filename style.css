@@ -2045,6 +2045,71 @@ html[data-theme="dark"] .step-badge {
   border-top: 1px solid var(--neutral-200);
 }
 
+.pd-attr-copy-btn {
+  white-space: nowrap;
+}
+
+.pd-transcript-box {
+  margin-bottom: 16px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--neutral-200);
+  background: var(--neutral-50);
+}
+
+.pd-transcript-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pd-transcript-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.pd-msg-bubble {
+  max-width: 78%;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--neutral-200);
+  background: var(--card-bg);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.pd-msg-bubble.inbound {
+  align-self: flex-start;
+  border-left: 3px solid var(--primary);
+}
+
+.pd-msg-bubble.outbound {
+  align-self: flex-end;
+  background: var(--primary-subtle);
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.pd-msg-meta {
+  font-size: 11px;
+  color: var(--neutral-500);
+  margin-bottom: 4px;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.pd-msg-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--neutral-900);
+}
+
 .ops-switch {
   display: inline-flex;
   align-items: center;

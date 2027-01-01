@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp; connect-src 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud https://*.mypurecloud.com.au https://*.mypurecloud.jp https://*.workers.dev; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://*.mypurecloud.ie https://*.mypurecloud.de https://*.mypurecloud.com https://*.pure.cloud;" />
   <title>Genesys Cloud Multi-Client Hub</title>
   <link type="text/css" rel="stylesheet" href="./shared/gc-theme.css?v=20261230-1" />
-  <link type="text/css" rel="stylesheet" href="./style.css?v=20261231-14" />
+  <link type="text/css" rel="stylesheet" href="./style.css?v=20270101-1" />
   <script src="./shared/gc-auth.js?v=20261230-1"></script>
   <script src="./vendor/echarts.min.js?v=5.6.0"></script>
 </head>
@@ -241,6 +241,17 @@
                 <input type="text" id="pdGuideQueue" class="form-input" placeholder="es. ISY_Operatività" autocomplete="off" />
               </label>
               <label class="field">
+                <span>Tipologia interazione</span>
+                <select id="pdGuideMediaType" class="form-select">
+                  <option value="ALL" selected>Tutte le tipologie</option>
+                  <option value="voice">Voice (Voce)</option>
+                  <option value="message">Messaging (WhatsApp / WebMsg / SMS)</option>
+                  <option value="chat">Chat</option>
+                  <option value="email">Email</option>
+                  <option value="callback">Callback</option>
+                </select>
+              </label>
+              <label class="field">
                 <span>Finestra temporale</span>
                 <select id="pdGuideWindow" class="form-select">
                   <option value="24h" selected>Ultime 24 ore</option>
@@ -292,6 +303,9 @@
               <div class="card-subtitle" id="pdSourceLabel">—</div>
             </div>
             <div class="pd-header-actions">
+              <button type="button" class="gc-btn gc-btn-primary btn-sm hidden" id="pdTranscriptBtn">
+                Visualizza Trascrizione
+              </button>
               <button type="button" class="gc-btn gc-btn-secondary btn-sm" id="pdOpenOpsBtn" title="Apri Operational Console su inizio -5m / fine +5m">
                 Errori Ops in questa finestra
               </button>
@@ -336,11 +350,13 @@
 
           <div class="pd-journey hidden" id="pdJourneyStrip"></div>
 
+          <div class="pd-transcript-box hidden" id="pdTranscriptBox"></div>
+
           <div id="pdParticipants"></div>
 
           <details class="pd-raw">
             <summary>Mostra JSON grezzo della conversazione</summary>
-            <pre id="pdRawJson"></pre>
+            <pre id="pdRawJson" class="json-pre"></pre>
           </details>
         </div>
       </section>
@@ -1016,9 +1032,9 @@
     </div>
   </div>
 
-  <script src="./app.js?v=20261231-13"></script>
-  <script src="./tools/participant-data.js?v=20261231-14"></script>
-  <script src="./tools/audit-explorer.js?v=20261231-18"></script>
-  <script src="./tools/ops-console.js?v=20261231-23"></script>
+  <script src="./app.js?v=20270101-1"></script>
+  <script src="./tools/participant-data.js?v=20270101-1"></script>
+  <script src="./tools/audit-explorer.js?v=20270101-1"></script>
+  <script src="./tools/ops-console.js?v=20270101-1"></script>
 </body>
 </html>

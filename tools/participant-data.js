@@ -928,6 +928,25 @@
     sections.classList.remove('hidden');
   }
 
+  function makeAttrCopyBtn(val) {
+    const btn = el('button', {
+      type: 'button',
+      class: 'gc-btn gc-btn-secondary btn-xs pd-attr-copy-btn',
+      text: 'Copia',
+      title: 'Copia valore attributo'
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const text = val === null || val === undefined
+        ? ''
+        : (typeof val === 'object' ? JSON.stringify(val, null, 2) : String(val));
+      copyText(text, 'Valore attributo copiato.');
+      btn.textContent = 'Copiato!';
+      setTimeout(() => { btn.textContent = 'Copia'; }, 1500);
+    });
+    return btn;
+  }
+
   function renderParticipants() {
     const conv = pdState.conversation;
     const box = $('pdParticipants');
@@ -1022,10 +1041,11 @@
           kt.appendChild(highlight(k, term));
           const vt = el('td', { class: 'val' });
           vt.appendChild(valueNode(v, term, k));
-          tbody.appendChild(el('tr', null, [kt, vt]));
+          const ct = el('td', { style: 'width: 1%; text-align: right;' }, [makeAttrCopyBtn(v)]);
+          tbody.appendChild(el('tr', null, [kt, vt, ct]));
         });
         card.appendChild(el('table', { class: 'pd-attr-table' }, [
-          el('thead', null, [el('tr', null, [el('th', { text: 'Attributo' }), el('th', { text: 'Valore' })])]),
+          el('thead', null, [el('tr', null, [el('th', { text: 'Attributo' }), el('th', { text: 'Valore' }), el('th', { text: '' })])]),
           tbody
         ]));
       } else {
@@ -1046,10 +1066,11 @@
           kt.appendChild(highlight(r.key, term));
           const vt = el('td', { class: 'val' });
           vt.appendChild(valueNode(r.value, term, r.key));
-          tbody.appendChild(el('tr', null, [wt, kt, vt]));
+          const ct = el('td', { style: 'width: 1%; text-align: right;' }, [makeAttrCopyBtn(r.value)]);
+          tbody.appendChild(el('tr', null, [wt, kt, vt, ct]));
         });
         box.appendChild(el('table', { class: 'pd-attr-table' }, [
-          el('thead', null, [el('tr', null, [el('th', { text: 'Partecipante' }), el('th', { text: 'Attributo' }), el('th', { text: 'Valore' })])]),
+          el('thead', null, [el('tr', null, [el('th', { text: 'Partecipante' }), el('th', { text: 'Attributo' }), el('th', { text: 'Valore' }), el('th', { text: '' })])]),
           tbody
         ]));
       } else {
@@ -1066,6 +1087,25 @@
     pdState.selectedParticipantId = null;
     pdState.ganttScaleMode = 'auto';
     pdState.overwriteMap = computeOverwrites(conv);
+
+    if ($('pdTranscriptBox')) {
+      $('pdTranscriptBox').textContent = '';
+      $('pdTranscriptBox').classList.add('hidden');
+    }
+    if ($('pdTranscriptBtn')) {
+      const mediaTypes = new Set();
+      (conv.participants || []).forEach((p) => {
+        if (Array.isArray(p.messages) && p.messages.length) mediaTypes.add('message');
+        if (Array.isArray(p.chats) && p.chats.length) mediaTypes.add('chat');
+        (p.sessions || []).forEach((s) => {
+          if (s.mediaType) mediaTypes.add(String(s.mediaType).toLowerCase());
+        });
+      });
+      const hasTextMedia = mediaTypes.has('message') || mediaTypes.has('chat')
+        || mediaTypes.has('whatsapp') || mediaTypes.has('webmessaging') || mediaTypes.has('sms');
+      $('pdTranscriptBtn').classList.toggle('hidden', !hasTextMedia);
+      $('pdTranscriptBtn').dataset.mediaKind = mediaTypes.has('chat') && !mediaTypes.has('message') ? 'chat' : 'message';
+    }
 
     $('pdSourceLabel').textContent = `Fonte: ${pdState.source} · Cliente: ${client ? client.clientName : '—'}`;
     if ($('pdOpenOpsBtn')) $('pdOpenOpsBtn').textContent = 'Ops (±5m) ↗';
@@ -1696,6 +1736,7 @@
     const dnis = $('pdGuideDnis').value.trim();
     const userTxt = $('pdGuideUser').value.trim();
     const queueTxt = $('pdGuideQueue').value.trim();
+    const mediaType = $('pdGuideMediaType') ? $('pdGuideMediaType').value : 'ALL';
 
     let interval;
     try {
@@ -1791,6 +1832,10 @@
         }
       }
 
+      if (mediaType && mediaType !== 'ALL') {
+        predicates.push({ type: 'dimension', dimension: 'mediaType', operator: 'matches', value: mediaType });
+      }
+
       const segmentFilters = [];
       if (predicates.length) segmentFilters.push({ type: 'and', predicates });
       orFilters.forEach((f) => segmentFilters.push(f));
@@ -1880,6 +1925,7 @@
 
       const pickBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-primary btn-xs', text: 'Analizza' });
       const selectConv = () => {
+        if ($('pdGuidedDetails')) $('pdGuidedDetails').open = false;
         $('pdConvId').value = c.conversationId;
         runSearch();
       };
@@ -2229,6 +2275,121 @@
   // =========================================================================
   // CROSS-LINK OPERATIONAL CONSOLE
   // =========================================================================
+  async function loadAndRenderTranscript() {
+    const conv = pdState.conversation;
+    const box = $('pdTranscriptBox');
+    const btn = $('pdTranscriptBtn');
+    if (!conv || !box || !btn) return;
+
+    const convId = conv.id || conv.conversationId;
+    if (!convId) return;
+
+    if (!box.classList.contains('hidden') && box.dataset.convId === convId) {
+      box.classList.add('hidden');
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Caricamento trascrizione...';
+    box.classList.remove('hidden');
+    box.dataset.convId = convId;
+    box.textContent = '';
+    box.appendChild(el('div', { class: 'helper-text', text: 'Recupero messaggi della conversazione...' }));
+
+    try {
+      const app = window.MultiClientApp;
+      const items = [];
+      const kind = btn.dataset.mediaKind || 'message';
+
+      if (kind === 'chat') {
+        const res = await app.clientApiFetch(`/api/v2/conversations/chats/${encodeURIComponent(convId)}/messages`);
+        ((res && res.entities) || []).forEach((m) => {
+          const senderName = (m.sender && m.sender.id) || m.senderType || 'Partecipante';
+          const isOut = String(m.senderType || '').toLowerCase() === 'agent' || String(m.senderType || '').toLowerCase() === 'workflow';
+          items.push({
+            ts: m.timestamp || '',
+            sender: senderName,
+            dir: isOut ? 'outbound' : 'inbound',
+            text: m.body || m.text || ''
+          });
+        });
+      } else {
+        const msgConv = await app.clientApiFetch(`/api/v2/conversations/messages/${encodeURIComponent(convId)}`);
+        const metaById = new Map();
+        const msgIds = [];
+        (msgConv.participants || []).forEach((p) => {
+          const role = purposeLabel(p.purpose || '');
+          const sender = p.name || p.participantName || role || 'Partecipante';
+          (p.messages || []).forEach((m) => {
+            if (!m.messageId) return;
+            msgIds.push(m.messageId);
+            metaById.set(m.messageId, {
+              sender: `${sender}${role && sender !== role ? ` (${role})` : ''}`,
+              dir: String(m.direction || '').toLowerCase() === 'outbound' || p.purpose === 'agent' || p.purpose === 'workflow' || p.purpose === 'acd'
+                ? 'outbound'
+                : 'inbound',
+              ts: m.messageTime || ''
+            });
+          });
+        });
+
+        for (let i = 0; i < msgIds.length; i += 50) {
+          const chunk = msgIds.slice(i, i + 50);
+          const bulk = await app.clientApiFetch(`/api/v2/conversations/messages/${encodeURIComponent(convId)}/messages/bulk`, {
+            method: 'POST',
+            body: JSON.stringify({ messageIds: chunk })
+          });
+          ((bulk && bulk.entities) || (Array.isArray(bulk) ? bulk : [])).forEach((d) => {
+            const meta = metaById.get(d.id) || {};
+            const norm = d.normalizedMessage || {};
+            const text = d.textBody
+              || norm.text
+              || (Array.isArray(norm.content) ? norm.content.map((c) => c.attachment ? `[Allegato: ${c.attachment.filename || c.attachment.mediaType || 'file'}]` : (c.quickReply ? `[QuickReply: ${c.quickReply.text}]` : '')).filter(Boolean).join(' ') : '')
+              || '[Messaggio senza testo]';
+            items.push({
+              ts: d.timestamp || meta.ts || '',
+              sender: meta.sender || d.fromAddress || 'Partecipante',
+              dir: meta.dir || (String(d.direction || '').toLowerCase() === 'outbound' ? 'outbound' : 'inbound'),
+              text
+            });
+          });
+        }
+      }
+
+      items.sort((a, b) => new Date(a.ts || 0) - new Date(b.ts || 0));
+      box.textContent = '';
+
+      const closeBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-xs', text: 'Chiudi' });
+      closeBtn.addEventListener('click', () => box.classList.add('hidden'));
+      box.appendChild(el('div', { class: 'pd-transcript-head' }, [
+        el('strong', { text: `Trascrizione (${items.length} messaggi)` }),
+        closeBtn
+      ]));
+
+      if (!items.length) {
+        box.appendChild(el('div', { class: 'pd-empty', text: 'Nessun messaggio disponibile per questa conversazione.' }));
+      } else {
+        const listEl = el('div', { class: 'pd-transcript-list' });
+        items.forEach((it) => {
+          listEl.appendChild(el('div', { class: `pd-msg-bubble ${it.dir}` }, [
+            el('div', { class: 'pd-msg-meta' }, [
+              el('strong', { text: it.sender }),
+              el('span', { text: it.ts ? fmtDate(it.ts) : '' })
+            ]),
+            el('div', { class: 'pd-msg-text', text: it.text })
+          ]));
+        });
+        box.appendChild(listEl);
+      }
+    } catch (err) {
+      box.textContent = '';
+      box.appendChild(el('div', { class: 'alert alert-warning', text: `Trascrizione non disponibile: ${err.message}` }));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Visualizza Trascrizione';
+    }
+  }
+
   function openOpsForConversation() {
     const conv = pdState.conversation;
     if (!conv) return;
@@ -2339,6 +2500,9 @@
       });
     });
 
+    if ($('pdTranscriptBtn')) {
+      $('pdTranscriptBtn').addEventListener('click', loadAndRenderTranscript);
+    }
     $('pdOpenOpsBtn').addEventListener('click', openOpsForConversation);
     $('pdCompareBtn').addEventListener('click', () => {
       $('pdCompareBar').classList.toggle('hidden');
@@ -2355,6 +2519,22 @@
       renderBaselineBanner();
       $('pdCompareBar').classList.add('hidden');
       window.MultiClientApp.showAlert('Baseline (A) salvata. Ora puoi cambiare cliente o cercare un altra chiamata e cliccare "Confronta con Baseline (A)".', 'success');
+    });
+
+    window.addEventListener('mc:client-changed', () => {
+      pdState.conversation = null;
+      $('pdResultCard').classList.add('hidden');
+      if ($('pdTranscriptBox')) {
+        $('pdTranscriptBox').textContent = '';
+        $('pdTranscriptBox').classList.add('hidden');
+      }
+      if ($('pdTranscriptBtn')) $('pdTranscriptBtn').classList.add('hidden');
+      $('pdJobStatus').textContent = '';
+      $('pdJobStatus').className = 'pd-status';
+      $('pdGuideResults').textContent = '';
+      $('pdGuideResults').classList.add('hidden');
+      $('pdGuideStatus').textContent = '';
+      $('pdGuideStatus').className = 'pd-status';
     });
 
     window.addEventListener('mc:open-participant', (e) => {

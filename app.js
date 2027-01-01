@@ -597,9 +597,14 @@
   }
 
   function updateSelectedClientUI() {
+    const prevKey = state.selectedClient ? state.selectedClient.key : '';
     const key = $('clientSelect').value;
     const client = state.clients.find((c) => c.key === key) || null;
     state.selectedClient = client;
+
+    if (prevKey !== key) {
+      window.dispatchEvent(new CustomEvent('mc:client-changed', { detail: { client, prevKey, nextKey: key } }));
+    }
 
     $('corsBanner').classList.add('hidden');
     $('connectClientBtn').disabled = !client;
