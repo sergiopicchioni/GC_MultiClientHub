@@ -939,6 +939,7 @@
         }
         hits.push({
           eventError: errObj,
+          dateTime: item.dateTime || '',
           prevAction,
           commonModule: commonModuleCtx,
           trail: execArr.slice(Math.max(0, i - 6), i + 1)
@@ -953,23 +954,157 @@
     return hits;
   }
 
-  function findActionInFlowConfig(node, actionId, trackingId) {
+  function findActionInFlowConfig(node, actionId, trackingId, containerCtx = null) {
     if (!node || typeof node !== 'object') return null;
     if (Array.isArray(node)) {
       for (const el of node) {
-        const res = findActionInFlowConfig(el, actionId, trackingId);
+        const res = findActionInFlowConfig(el, actionId, trackingId, containerCtx);
         if (res) return res;
       }
       return null;
     }
-    if ((actionId && node.id === actionId) || (trackingId && node.trackingId === trackingId)) {
-      return node;
+
+    let nextContainer = containerCtx;
+    const t = String(node.__type || node.type || '');
+    if (node.name && (/Task|Menu|State|Flow/i.test(t) || Array.isArray(node.actionList) || Array.isArray(node.flowSequenceItemList))) {
+      nextContainer = {
+        name: node.name,
+        type: t || 'Container',
+        id: node.id || ''
+      };
     }
+
+    if ((actionId && node.id === actionId) || (trackingId && node.trackingId === trackingId)) {
+      return { action: node, container: containerCtx };
+    }
+
     for (const k of Object.keys(node)) {
-      const res = findActionInFlowConfig(node[k], actionId, trackingId);
+      const res = findActionInFlowConfig(node[k], actionId, trackingId, nextContainer);
       if (res) return res;
     }
     return null;
+  }
+
+  function extractExpressionsFromAction(actionNode) {
+    const results = [];
+    const seen = new Set();
+    const SKIP_KEYS = new Set(['actionList', 'flowSequenceItemList', 'actions', 'defaultActionList']);
+
+    function walk(node, path, varHint) {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach((el, idx) => walk(el, `${path}[${idx}]`, varHint));
+        return;
+      }
+
+      const nextVarHint = node.variable || node.variableName || (typeof node.name === 'string' && path !== 'root' ? node.name : varHint);
+      const exprText = (typeof node.text === 'string' && node.text.trim())
+        || (typeof node.exp === 'string' && node.exp.trim())
+        || '';
+
+      if (exprText && (node.__type === 'Expression' || 'exp' in node || path.endsWith('expression') || path.endsWith('value'))) {
+        const key = `${nextVarHint || ''}::${exprText}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          results.push({
+            path,
+            variable: nextVarHint || '',
+            text: exprText
+          });
+        }
+      }
+
+      for (const k of Object.keys(node)) {
+        if (SKIP_KEYS.has(k)) continue;
+        walk(node[k], `${path}.${k}`, nextVarHint);
+      }
+    }
+
+    walk(actionNode, 'root', '');
+    return results;
+  }
+
+  function collectFlowVariablesMap(flowConfig) {
+    const map = new Map();
+    function walk(node) {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach(walk);
+        return;
+      }
+      if (Array.isArray(node.variables)) {
+        node.variables.forEach((v) => {
+          if (v && typeof v === 'object' && v.name && ('initialValue' in v || /Variable/i.test(String(v.__type || '')))) {
+            map.set(v.name, v);
+          }
+        });
+      }
+      for (const k of Object.keys(node)) {
+        if (k === 'variables') continue;
+        walk(node[k]);
+      }
+    }
+    walk(flowConfig);
+    return map;
+  }
+
+  function formatInitialValue(initVal) {
+    if (initVal == null) return { label: 'NOT_SET', isNotSet: true };
+    if (typeof initVal !== 'object') return { label: String(initVal), isNotSet: false };
+    if (initVal.isNotSet === true) return { label: 'NOT_SET', isNotSet: true };
+    const raw = initVal.text ?? initVal.exp ?? initVal.lit ?? initVal.value;
+    if (raw === undefined || raw === null || raw === '') return { label: 'NOT_SET', isNotSet: true };
+    return { label: String(raw), isNotSet: false };
+  }
+
+  function extractReferencedVariables(expressions, flowConfig) {
+    if (!flowConfig || !expressions.length) return [];
+    const varMap = collectFlowVariablesMap(flowConfig);
+    const names = new Set();
+    const RE = /\b(?:Flow|Task|State)\.[A-Za-z0-9_]+\b/g;
+    expressions.forEach((ex) => {
+      if (ex.variable && /^(?:Flow|Task|State)\./.test(ex.variable)) names.add(ex.variable);
+      const matches = ex.text.match(RE);
+      if (matches) matches.forEach((m) => names.add(m));
+    });
+
+    return Array.from(names).map((name) => {
+      const def = varMap.get(name);
+      if (!def) return { name, type: '', initial: '—', isNotSet: false, found: false };
+      const init = formatInitialValue(def.initialValue);
+      return {
+        name,
+        id: def.id || '',
+        type: def.__type || def.type || '',
+        initial: init.label,
+        isNotSet: init.isNotSet,
+        found: true
+      };
+    });
+  }
+
+  function buildArchitectErrorDiagnosis(ctx, expressions, varInfos) {
+    const reason = String((ctx && ctx.reason) || '');
+    const param = ctx && ctx.parameter ? ` sul parametro <code>${escapeHtml(ctx.parameter)}</code>` : '';
+
+    if (/NotSet/i.test(reason)) {
+      const notSetVars = varInfos.filter((v) => v.isNotSet);
+      const varListHtml = notSetVars.length
+        ? ` Variabili con valore iniziale <code>NOT_SET</code>: ${notSetVars.map((v) => `<code>${escapeHtml(v.name)}</code>`).join(', ')}.`
+        : '';
+      const sampleVar = (notSetVars[0] && notSetVars[0].name) || (varInfos[0] && varInfos[0].name) || 'Flow.MiaVariabile';
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> l'espressione ha ricevuto un valore <code>NOT_SET</code>${param}.${varListHtml} <strong>Correzione suggerita:</strong> imposta un valore iniziale (es. <code>0</code> o default) oppure proteggi l'espressione con <code>If(IsNotSetOrEmpty(${escapeHtml(sampleVar)}), ..., ...)</code>.</span></div>`;
+    }
+    if (/DivideByZero|DivisionByZero/i.test(reason)) {
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> divisione per zero${param}. Verifica il divisore prima del calcolo (es. <code>If(denom == 0, 0, num / denom)</code>).</span></div>`;
+    }
+    if (/IndexOutOfRange|OutOfBounds/i.test(reason)) {
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> indice fuori dai limiti della collezione${param}. Controlla <code>Count(...)</code> prima di accedere all'elemento.</span></div>`;
+    }
+    if (/DataAction|Timeout/i.test(reason)) {
+      return `<div class="alert alert-warning" style="margin-bottom:8px;"><span><strong>Diagnosi:</strong> errore o timeout in esecuzione Data Action${param}. Verifica i rami Failure/Timeout e gli input passati.</span></div>`;
+    }
+    return '';
   }
 
   function detectActionLoops(execArr, counts = new Map()) {
@@ -1047,7 +1182,8 @@
         const targetFlowId = (hit.commonModule && (hit.commonModule.flowId || hit.commonModule.id)) || flowId;
         const targetVer = (hit.commonModule && (hit.commonModule.flowVersion || hit.commonModule.version)) || flowVer;
 
-        let matchedCfg = null;
+        let matchedResult = null;
+        let flowCfg = null;
         if (targetFlowId && targetVer && (actionId || trackingId)) {
           const cKey = `${targetFlowId}_${targetVer}`;
           if (!cfgCache[cKey]) {
@@ -1060,28 +1196,47 @@
               cfgCache[cKey] = null;
             }
           }
-          if (cfgCache[cKey]) {
-            matchedCfg = findActionInFlowConfig(cfgCache[cKey], actionId, trackingId);
+          flowCfg = cfgCache[cKey];
+          if (flowCfg) {
+            matchedResult = findActionInFlowConfig(flowCfg, actionId, trackingId);
           }
         }
+
+        const matchedCfg = matchedResult ? matchedResult.action : null;
+        const containerCfg = matchedResult ? matchedResult.container : null;
+        const expressions = matchedCfg ? extractExpressionsFromAction(matchedCfg) : [];
+        const varInfos = extractReferencedVariables(expressions, flowCfg);
+        const diagnosisHtml = buildArchitectErrorDiagnosis(ctx, expressions, varInfos);
+
+        const exprHtml = expressions.length
+          ? `<div class="detail-kv" style="grid-column:1 / -1;"><span>Espressioni rilevate nell'azione</span><div class="mono">${expressions.map((ex) => escapeHtml(ex.variable ? `${ex.variable} = ${ex.text}` : ex.text)).join('<br>')}</div></div>`
+          : '';
+
+        const varsHtml = varInfos.length
+          ? `<div class="detail-kv" style="grid-column:1 / -1;"><span>Variabili referenziate</span><div class="mono">${varInfos.map((v) => `${escapeHtml(v.name)}${v.type ? ` (${escapeHtml(v.type)})` : ''} · initialValue: <strong>${escapeHtml(v.initial)}</strong>`).join('<br>')}</div></div>`
+          : '';
 
         const trailSummary = hit.trail.map((step) => {
           const sk = Object.keys(step).find((k) => k !== 'dateTime') || 'step';
           const sv = step[sk] || {};
+          const dt = step.dateTime ? `[${step.dateTime}] ` : '';
           const vars = sv.outputVariables ? ` outputVariables=${JSON.stringify(sv.outputVariables)}` : '';
-          return `${sk}${sv.actionName ? ` (${sv.actionName})` : ''}${vars}`;
+          return `${dt}${sk}${sv.actionName ? ` (${sv.actionName})` : ''}${vars}`;
         }).join('\n');
 
         cardsHtml.push(`
           <div class="admin-form-box" style="margin-bottom:10px;">
-            <div style="font-weight:700; margin-bottom:8px;">Errore #${idx + 1}${hit.commonModule ? ` (dentro CommonModule ${escapeHtml(hit.commonModule.flowName || hit.commonModule.flowId || '')})` : ''}</div>
+            <div style="font-weight:700; margin-bottom:8px;">Errore #${idx + 1}${hit.dateTime ? ` · ${escapeHtml(fmtDate(hit.dateTime))}` : ''}${hit.commonModule ? ` (dentro CommonModule ${escapeHtml(hit.commonModule.flowName || hit.commonModule.flowId || '')})` : ''}</div>
+            ${diagnosisHtml}
             <div class="detail-kv-grid" style="margin-bottom:8px;">
               <div class="detail-kv"><span>Reason</span><div class="mono">${escapeHtml(ctx.reason || hit.eventError.message || '—')}</div></div>
               <div class="detail-kv"><span>Setting / Parameter</span><div class="mono">${escapeHtml([ctx.settingName, ctx.parameter].filter(Boolean).join(' · ') || '—')}</div></div>
               <div class="detail-kv"><span>Azione precedente</span><div>${escapeHtml(prev ? `${prev.kind}${prev.data.actionName ? ` (${prev.data.actionName})` : ''}` : '—')}</div></div>
               <div class="detail-kv"><span>Action ID / Tracking ID</span><div class="mono">${escapeHtml([actionId, trackingId].filter(Boolean).join(' / ') || '—')}</div></div>
+              ${containerCfg ? `<div class="detail-kv"><span>Task / Contesto Flow</span><div>${escapeHtml(containerCfg.name)} (${escapeHtml(containerCfg.type)})</div></div>` : ''}
               ${matchedCfg ? `<div class="detail-kv"><span>Azione in Config (v${escapeHtml(targetVer)})</span><div><strong>${escapeHtml(matchedCfg.name || '—')}</strong> (${escapeHtml(matchedCfg.__type || '—')})</div></div>` : ''}
-              ${matchedCfg && matchedCfg.expression && matchedCfg.expression.text ? `<div class="detail-kv" style="grid-column:1 / -1;"><span>Espressione esatta</span><div class="mono">${escapeHtml(matchedCfg.expression.text)}</div></div>` : ''}
+              ${exprHtml}
+              ${varsHtml}
             </div>
             <details class="pd-raw">
               <summary>Traccia esecuzione prima dell'errore (${hit.trail.length} step)</summary>
@@ -1542,7 +1697,7 @@
             window.dispatchEvent(new CustomEvent('mc:open-audit', { detail: { guid: auditGuid } }));
           });
           grp.appendChild(btnAudit);
-        } else if (m.currentValue) {
+        } else if (m.currentValue && !isLimitEvent(m) && !/^-?\d+([.,]\d+)?$/.test(m.currentValue.trim())) {
           const btnAuditName = document.createElement('button');
           btnAuditName.type = 'button';
           btnAuditName.className = 'gc-btn gc-btn-secondary btn-xs';
