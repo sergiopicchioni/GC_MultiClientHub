@@ -83,15 +83,25 @@
   }
 
   // =========================================================================
-  // API CLIENTE CON GESTIONE 429 RATE-LIMIT
+  // API CLIENTE CON GESTIONE 429 RATE-LIMIT & ABORT
   // =========================================================================
-  async function gcFetchJson(path, options = {}, retryCount = 0) {
+  async function gcFetchJson(path, options = {}, abortToken = null, clientOverride = null, retryCount = 0) {
+    if (abortToken && abortToken.abort) throw new Error('ABORTED');
+    const client = clientOverride || window.MultiClientApp.getActiveClient();
     try {
-      return await window.MultiClientApp.clientApiFetch(path, options);
+      return await window.MultiClientApp.clientApiFetchFor(client, path, options);
     } catch (err) {
-      if (err.status === 429 && retryCount < 4) {
-        await sleep(3000 * (retryCount + 1));
-        return gcFetchJson(path, options, retryCount + 1);
+      if (err && err.status === 429 && retryCount < 4) {
+        const waitMs = (err.retryAfter && Number.isFinite(err.retryAfter) && err.retryAfter > 0)
+          ? Math.min(30000, err.retryAfter * 1000 + 200)
+          : 3000 * (retryCount + 1);
+        const step = 250;
+        for (let elapsed = 0; elapsed < waitMs; elapsed += step) {
+          if (abortToken && abortToken.abort) throw new Error('ABORTED');
+          await sleep(Math.min(step, waitMs - elapsed));
+        }
+        if (abortToken && abortToken.abort) throw new Error('ABORTED');
+        return gcFetchJson(path, options, abortToken, client, retryCount + 1);
       }
       throw err;
     }
@@ -127,7 +137,7 @@
         }
         return entities.map((item) => normalizeObject('Queue', item, {
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : '',
-          detailPath: `/api/v2/routing/queues/${item.id}`
+          detailPath: `/api/v2/routing/queues/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -163,7 +173,7 @@
           return list.map((item) => normalizeObject('User', item, {
             extra: [item.email, item.division?.name].filter(Boolean).join(' · '),
             state: item.state,
-            detailPath: `/api/v2/users/${item.id}?state=any`
+            detailPath: `/api/v2/users/${encodeURIComponent(item.id)}?state=any`
           }));
         } catch {
           const stateParam = includeDeleted ? 'any' : 'active';
@@ -172,7 +182,7 @@
             normalizeObject('User', item, {
               extra: [item.email, item.division?.name].filter(Boolean).join(' · '),
               state: item.state,
-              detailPath: `/api/v2/users/${item.id}?state=any`
+              detailPath: `/api/v2/users/${encodeURIComponent(item.id)}?state=any`
             })
           );
         }
@@ -193,7 +203,7 @@
           dateCreated: item.dateCreated || item.createdDate || item.publishedVersion?.datePublished,
           extra: [item.type, item.division?.name].filter(Boolean).join(' · '),
           state: item.deleted ? 'deleted' : (item.publishedVersion ? 'published' : 'draft'),
-          detailPath: `/api/v2/flows/${item.id}`
+          detailPath: `/api/v2/flows/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -217,7 +227,7 @@
         }
         return entities.map((item) => normalizeObject('Datatable', item, {
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : (item.description || ''),
-          detailPath: `/api/v2/flows/datatables/${item.id}`
+          detailPath: `/api/v2/flows/datatables/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -262,7 +272,7 @@
         }
         return entities.map((item) => normalizeObject('WrapUpCode', item, {
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : '',
-          detailPath: `/api/v2/routing/wrapupcodes/${item.id}`
+          detailPath: `/api/v2/routing/wrapupcodes/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -287,13 +297,13 @@
           return (data.results || data.entities || []).map((item) => normalizeObject('Group', item, {
             state: item.state,
             extra: item.type ? `Tipo: ${item.type} · Membri: ${item.memberCount ?? '?'}` : '',
-            detailPath: `/api/v2/groups/${item.id}`
+            detailPath: `/api/v2/groups/${encodeURIComponent(item.id)}`
           }));
         } catch {
           const data = await gcFetchJson('/api/v2/groups?pageSize=100');
           return filterByName(data.entities || [], q).map((item) => normalizeObject('Group', item, {
             state: item.state,
-            detailPath: `/api/v2/groups/${item.id}`
+            detailPath: `/api/v2/groups/${encodeURIComponent(item.id)}`
           }));
         }
       }
@@ -315,7 +325,7 @@
         }
         return entities.map((item) => normalizeObject('Role', item, {
           extra: item.description || '',
-          detailPath: `/api/v2/authorization/roles/${item.id}`
+          detailPath: `/api/v2/authorization/roles/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -336,7 +346,7 @@
         }
         return entities.map((item) => normalizeObject('Schedule', item, {
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : '',
-          detailPath: `/api/v2/architect/schedules/${item.id}`
+          detailPath: `/api/v2/architect/schedules/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -357,7 +367,7 @@
         }
         return entities.map((item) => normalizeObject('ScheduleGroup', item, {
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : '',
-          detailPath: `/api/v2/architect/schedulegroups/${item.id}`
+          detailPath: `/api/v2/architect/schedulegroups/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -373,7 +383,7 @@
         const data = await gcFetchJson(`/api/v2/architect/prompts?nameOrDescription=${encodeURIComponent(q)}&pageSize=50`);
         return (data.entities || []).map((item) => normalizeObject('Prompt', item, {
           extra: item.description || '',
-          detailPath: `/api/v2/architect/prompts/${item.id}`
+          detailPath: `/api/v2/architect/prompts/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -390,7 +400,7 @@
         return filterByName(data.entities || [], q).map((item) => normalizeObject('Integration', item, {
           state: item.intendedState,
           extra: item.integrationType?.id ? `Tipo: ${item.integrationType.id}` : '',
-          detailPath: `/api/v2/integrations/${item.id}`
+          detailPath: `/api/v2/integrations/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -411,7 +421,7 @@
         }
         return entities.map((item) => normalizeObject('DataAction', item, {
           extra: item.category ? `Categoria: ${item.category}` : '',
-          detailPath: `/api/v2/integrations/actions/${item.id}`
+          detailPath: `/api/v2/integrations/actions/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -428,7 +438,7 @@
         return filterByName(data.entities || [], q).map((item) => normalizeObject('OAuthClient', item, {
           state: item.state,
           extra: item.authorizedGrantType ? `Grant: ${item.authorizedGrantType}` : '',
-          detailPath: `/api/v2/oauth/clients/${item.id}`
+          detailPath: `/api/v2/oauth/clients/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -450,7 +460,7 @@
         return entities.map((item) => normalizeObject('Campaign', item, {
           state: item.campaignStatus,
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : '',
-          detailPath: `/api/v2/outbound/campaigns/${item.id}`
+          detailPath: `/api/v2/outbound/campaigns/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -471,7 +481,7 @@
         }
         return entities.map((item) => normalizeObject('ContactList', item, {
           extra: item.division ? `Division: ${item.division.name || item.division.id}` : '',
-          detailPath: `/api/v2/outbound/contactlists/${item.id}`
+          detailPath: `/api/v2/outbound/contactlists/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -513,7 +523,7 @@
         return entities.map((item) => normalizeObject('Phone', item, {
           state: item.state,
           extra: item.site?.name ? `Site: ${item.site.name}` : '',
-          detailPath: `/api/v2/telephony/providers/edges/phones/${item.id}`
+          detailPath: `/api/v2/telephony/providers/edges/phones/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -535,7 +545,7 @@
         return entities.map((item) => normalizeObject('Site', item, {
           state: item.state,
           extra: item.primarySites?.length ? 'Primary Site' : '',
-          detailPath: `/api/v2/telephony/providers/edges/sites/${item.id}`
+          detailPath: `/api/v2/telephony/providers/edges/sites/${encodeURIComponent(item.id)}`
         }));
       }
     },
@@ -947,7 +957,7 @@
   }
 
   async function executeSingleAsyncAuditQuery(serviceName, entityType, guid, startDate, endDate, abortToken, options = {}) {
-    const { useEntityIdFilter = true, useSort = true } = options;
+    const { useEntityIdFilter = true, useSort = true, client = null, warnings = null } = options;
     const filters = [];
     if (entityType) filters.push({ property: 'EntityType', value: entityType });
     if (useEntityIdFilter && guid) filters.push({ property: 'EntityId', value: guid });
@@ -964,19 +974,23 @@
       tx = await gcFetchJson('/api/v2/audits/query', {
         method: 'POST',
         body: JSON.stringify(payload)
-      });
+      }, abortToken, client);
     } catch (err) {
       if (err.status === 400) {
         if (useSort) {
           return executeSingleAsyncAuditQuery(serviceName, entityType, guid, startDate, endDate, abortToken, {
             useEntityIdFilter,
-            useSort: false
+            useSort: false,
+            client,
+            warnings
           });
         }
         if (useEntityIdFilter) {
           return executeSingleAsyncAuditQuery(serviceName, entityType, guid, startDate, endDate, abortToken, {
             useEntityIdFilter: false,
-            useSort: false
+            useSort: false,
+            client,
+            warnings
           });
         }
       }
@@ -991,7 +1005,7 @@
       if (abortToken.abort) throw new Error('ABORTED');
       await sleep(pollDelay);
       if (abortToken.abort) throw new Error('ABORTED');
-      const check = await gcFetchJson(`/api/v2/audits/query/${txId}`);
+      const check = await gcFetchJson(`/api/v2/audits/query/${txId}`, {}, abortToken, client);
       status = check.state;
       pollDelay = Math.min(2500, pollDelay + 350);
     }
@@ -1008,17 +1022,21 @@
       if (abortToken.abort) throw new Error('ABORTED');
       const qs = new URLSearchParams({ pageSize: '500' });
       if (cursor) qs.set('cursor', cursor);
-      const resData = await gcFetchJson(`/api/v2/audits/query/${txId}/results?${qs.toString()}`);
+      const resData = await gcFetchJson(`/api/v2/audits/query/${txId}/results?${qs.toString()}`, {}, abortToken, client);
       const entities = Array.isArray(resData.entities) ? resData.entities : [];
       collected.push(...entities);
       cursor = resData.cursor || null;
       guard++;
     } while (cursor && guard < 40);
 
+    if (cursor && warnings) {
+      warnings.push(`Risultati troncati al limite di 20.000 eventi per ${serviceName}. Restringi l'intervallo temporale.`);
+    }
+
     return filterEventsByGuid(collected, guid);
   }
 
-  async function executeRealtimeAuditQuery(serviceName, entityType, guid, startDate, endDate, abortToken) {
+  async function executeRealtimeAuditQuery(serviceName, entityType, guid, startDate, endDate, abortToken, client = null, warnings = null) {
     const now = new Date();
     const rtFloor = new Date(now.getTime() - (13 * 24 + 23) * 3600000);
     const effectiveStart = new Date(Math.max(startDate.getTime(), rtFloor.getTime()));
@@ -1048,14 +1066,14 @@
         resData = await gcFetchJson('/api/v2/audits/query/realtime', {
           method: 'POST',
           body: JSON.stringify(body)
-        });
+        }, abortToken, client);
       } catch (err) {
         if (err.status === 400 && filters.some((f) => f.property === 'EntityId')) {
           body.filters = filters.filter((f) => f.property !== 'EntityId');
           resData = await gcFetchJson('/api/v2/audits/query/realtime', {
             method: 'POST',
             body: JSON.stringify(body)
-          });
+          }, abortToken, client);
         } else {
           throw err;
         }
@@ -1066,6 +1084,10 @@
       pageCount = resData.pageCount || 1;
       pageNumber++;
     } while (pageNumber <= pageCount && pageNumber <= 20);
+
+    if (pageNumber <= pageCount && warnings) {
+      warnings.push(`Audit Real-Time troncato al limite di 2.000 eventi per ${serviceName}.`);
+    }
 
     return filterEventsByGuid(collected, guid);
   }
@@ -1080,11 +1102,6 @@
       return;
     }
 
-    if (auditState.auditAbort) auditState.auditAbort.abort = true;
-    const abortToken = { abort: false };
-    auditState.auditAbort = abortToken;
-    auditState.auditRunning = true;
-
     const startVal = $('auditStartInput').value;
     const endVal = $('auditEndInput').value;
     const now = new Date();
@@ -1092,11 +1109,22 @@
 
     let startDate = startVal ? new Date(startVal) : minRetention;
     let endDate = endVal ? new Date(endVal) : now;
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+      showAlert('Inserisci date valide per l\'intervallo di ricerca.', 'warning');
+      return;
+    }
     if (startDate.getTime() < minRetention.getTime()) startDate = minRetention;
     if (endDate.getTime() <= startDate.getTime()) {
       showAlert('La data di fine deve essere successiva alla data di inizio.', 'warning');
       return;
     }
+
+    if (auditState.auditAbort) auditState.auditAbort.abort = true;
+    const abortToken = { abort: false };
+    auditState.auditAbort = abortToken;
+    auditState.auditRunning = true;
+    $('runAuditBtn').disabled = true;
+    $('applyAdvancedAuditBtn').disabled = true;
 
     const pairs = resolveServicePairsForObject(obj);
     const chunks = buildTimeChunks(startDate, endDate, CHUNK_DAYS);
@@ -1142,7 +1170,9 @@
               obj.id,
               startDate,
               endDate,
-              abortToken
+              abortToken,
+              client,
+              warnings
             );
             addEvents(rtEvents);
           } catch (err) {
@@ -1169,7 +1199,8 @@
               obj.id,
               chunk.start,
               chunk.end,
-              abortToken
+              abortToken,
+              { client, warnings }
             );
             addEvents(chunkEvents);
           } catch (err) {
@@ -1185,7 +1216,8 @@
                     obj.id,
                     sc.start,
                     sc.end,
-                    abortToken
+                    abortToken,
+                    { client, warnings }
                   );
                   addEvents(subEvents);
                 } catch (subErr) {
@@ -1202,10 +1234,12 @@
         }
       }
 
+      if (abortToken.abort) throw new Error('ABORTED');
+
       updateProgress(totalJobs, totalJobs, 'Risoluzione nomi utenti e preparazione vista...', `Eventi raccolti: ${eventMap.size}`);
 
       auditState.auditEvents = Array.from(eventMap.values());
-      await resolveAuditUserNames(auditState.auditEvents);
+      await resolveAuditUserNames(auditState.auditEvents, client);
 
       $('auditProgressBox').classList.add('hidden');
       populateAuditFilters(auditState.auditEvents);
@@ -1219,24 +1253,32 @@
     } catch (err) {
       $('auditProgressBox').classList.add('hidden');
       if (err.message === 'ABORTED') {
-        showAlert('Estrazione audit annullata dall\'utente.', 'info');
-        if (eventMap.size > 0) {
-          auditState.auditEvents = Array.from(eventMap.values());
-          populateAuditFilters(auditState.auditEvents);
-          applyAuditFiltersAndRender();
+        const activeNow = window.MultiClientApp.getActiveClient();
+        if (activeNow && activeNow.key === client.key) {
+          showAlert('Estrazione audit annullata dall\'utente.', 'info');
+          if (eventMap.size > 0) {
+            auditState.auditEvents = Array.from(eventMap.values());
+            try { await resolveAuditUserNames(auditState.auditEvents, client); } catch {}
+            populateAuditFilters(auditState.auditEvents);
+            applyAuditFiltersAndRender();
+          }
         }
       } else {
         showAlert(`Errore durante l'estrazione audit: ${err.message}`, 'error');
       }
     } finally {
-      auditState.auditRunning = false;
+      if (auditState.auditAbort === abortToken) {
+        auditState.auditRunning = false;
+        $('runAuditBtn').disabled = false;
+        $('applyAdvancedAuditBtn').disabled = false;
+      }
     }
   }
 
-  async function resolveAuditUserNames(events) {
-    const client = window.MultiClientApp.getActiveClient();
+  async function resolveAuditUserNames(events, clientOverride = null) {
+    const client = clientOverride || window.MultiClientApp.getActiveClient();
     if (!client) return;
-    const ids = events.map((ev) => ev.user?.id).filter(Boolean);
+    const ids = Array.from(new Set(events.map((ev) => ev.user?.id).filter(Boolean)));
     auditState.userCache = await window.MultiClientApp.resolveUserNames(client, ids);
   }
 
@@ -1290,19 +1332,21 @@
       if (actionFilter !== 'ALL' && ev.action !== actionFilter) return false;
       if (serviceFilter !== 'ALL' && ev.serviceName !== serviceFilter) return false;
       if (text) {
-        const userLabel = formatUserDisplay(ev).toLowerCase();
-        const haystack = [
-          ev.action,
-          ev.serviceName,
-          ev.entityType,
-          ev.application,
-          ev.status,
-          userLabel,
-          (ev.remoteIp || []).join(' '),
-          JSON.stringify(ev.propertyChanges || []),
-          JSON.stringify(ev.context || {})
-        ].join(' ').toLowerCase();
-        if (!haystack.includes(text)) return false;
+        if (!ev._searchHaystack) {
+          const userLabel = formatUserDisplay(ev).toLowerCase();
+          ev._searchHaystack = [
+            ev.action,
+            ev.serviceName,
+            ev.entityType,
+            ev.application,
+            ev.status,
+            userLabel,
+            (ev.remoteIp || []).join(' '),
+            JSON.stringify(ev.propertyChanges || []),
+            JSON.stringify(ev.context || {})
+          ].join(' ').toLowerCase();
+        }
+        if (!ev._searchHaystack.includes(text)) return false;
       }
       return true;
     });
@@ -1411,8 +1455,21 @@
     $('auditTableWrap').classList.remove('hidden');
     $('auditEmptyState').classList.add('hidden');
 
+    tbody._auditEvents = events;
+    if (!tbody._delegatedBound) {
+      tbody._delegatedBound = true;
+      tbody.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-audit-idx]');
+        if (!btn) return;
+        const idx = Number(btn.dataset.auditIdx);
+        const ev = tbody._auditEvents && tbody._auditEvents[idx];
+        if (ev) openDetailModal(ev);
+      });
+    }
+
     tbody.innerHTML = '';
-    events.forEach((ev) => {
+    const frag = document.createDocumentFragment();
+    events.forEach((ev, idx) => {
       const tr = document.createElement('tr');
       const userDisplay = formatUserDisplay(ev);
       const originMeta = [
@@ -1439,12 +1496,12 @@
         </td>
         <td>${renderPropertyChangesHtml(ev)}</td>
         <td style="text-align: right;">
-          <button type="button" class="gc-btn gc-btn-secondary btn-xs">Dettagli</button>
+          <button type="button" class="gc-btn gc-btn-secondary btn-xs" data-audit-idx="${idx}">Dettagli</button>
         </td>
       `;
-      tr.querySelector('button').addEventListener('click', () => openDetailModal(ev));
-      tbody.appendChild(tr);
+      frag.appendChild(tr);
     });
+    tbody.appendChild(frag);
   }
 
   function openDetailModal(ev) {
@@ -1465,22 +1522,10 @@
     $('detailModal').classList.remove('hidden');
   }
 
-  function downloadBlob(content, mime, filename) {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
-
   function exportAuditCsv() {
     if (!auditState.filteredEvents.length) return;
     const headers = ['EventDate', 'ServiceName', 'EntityType', 'Action', 'Status', 'EntityId', 'EntityName', 'User', 'UserId', 'Application', 'RemoteIP', 'PropertyChanges', 'Context'];
-    const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvEscape = window.MultiClientApp.csvEscape;
     const rows = auditState.filteredEvents.map((ev) => [
       ev.eventDate || '',
       ev.serviceName || '',
@@ -1497,7 +1542,7 @@
       JSON.stringify(ev.context || {})
     ].map(csvEscape).join(','));
 
-    downloadBlob('\uFEFF' + [headers.join(','), ...rows].join('\r\n'), 'text/csv;charset=utf-8;', `audit_${auditState.selectedObject?.id || 'object'}.csv`);
+    window.MultiClientApp.downloadBlob('\uFEFF' + [headers.join(','), ...rows].join('\r\n'), `audit_${auditState.selectedObject?.id || 'object'}.csv`, 'text/csv;charset=utf-8;');
   }
 
   function exportAuditJson() {
@@ -1514,7 +1559,7 @@
       totalEvents: auditState.filteredEvents.length,
       events: auditState.filteredEvents
     };
-    downloadBlob(JSON.stringify(payload, null, 2), 'application/json', `audit_${auditState.selectedObject?.id || 'object'}.json`);
+    window.MultiClientApp.downloadBlob(JSON.stringify(payload, null, 2), `audit_${auditState.selectedObject?.id || 'object'}.json`, 'application/json');
   }
 
   // =========================================================================
@@ -1541,7 +1586,11 @@
       if (auditState.auditAbort) auditState.auditAbort.abort = true;
     });
 
-    $('filterTextInput').addEventListener('input', applyAuditFiltersAndRender);
+    let auditFilterTimer = null;
+    $('filterTextInput').addEventListener('input', () => {
+      clearTimeout(auditFilterTimer);
+      auditFilterTimer = setTimeout(applyAuditFiltersAndRender, 180);
+    });
     $('filterActionSelect').addEventListener('change', applyAuditFiltersAndRender);
     $('filterServiceSelect').addEventListener('change', applyAuditFiltersAndRender);
     $('sortOrderSelect').addEventListener('change', applyAuditFiltersAndRender);
@@ -1555,6 +1604,10 @@
     });
 
     window.addEventListener('mc:client-changed', () => {
+      if (auditState.auditAbort) auditState.auditAbort.abort = true;
+      auditState.auditRunning = false;
+      $('runAuditBtn').disabled = false;
+      $('applyAdvancedAuditBtn').disabled = false;
       auditState.searchResults = [];
       auditState.selectedObject = null;
       auditState.auditEvents = [];
@@ -1562,6 +1615,7 @@
       $('step2Card').classList.add('hidden');
       $('selectedObjectBox').classList.add('hidden');
       $('step3Card').classList.add('hidden');
+      $('auditProgressBox').classList.add('hidden');
       updateStepper(1);
     });
 

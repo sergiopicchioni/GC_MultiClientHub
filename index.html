@@ -136,7 +136,7 @@
           </div>
 
           <div class="cors-banner hidden" id="corsBanner">
-            <strong>Connessione OAuth Cliente bloccata dal browser (CORS):</strong> l'endpoint <code>login.&lt;region&gt;/oauth/token</code> per <code>client_credentials</code> non invia header CORS. Attiva l'estensione <strong>CORS Unblock</strong> nel browser e riprova.
+            <strong>Connessione OAuth Cliente bloccata dal browser (CORS):</strong> l'endpoint <code>login.&lt;region&gt;/oauth/token</code> per <code>client_credentials</code> non invia header CORS. Configura il <strong>Cloudflare Worker Proxy URL</strong> nelle Impostazioni (<code>?proxyUrl=...</code>) oppure attiva l'estensione <strong>CORS Unblock</strong> nel browser e riprova.
           </div>
         </details>
       </section>
@@ -864,11 +864,11 @@
               </label>
               <label class="field">
                 <span>OAuth Client Secret (lascia vuoto in modifica per mantenerlo)</span>
-                <input type="password" id="admClientSecret" class="form-input" placeholder="Secret in chiaro (verrà cifrato)" autocomplete="off" />
+                <input type="password" id="admClientSecret" class="form-input" placeholder="Secret in chiaro (verrà cifrato)" autocomplete="new-password" />
               </label>
               <label class="field">
                 <span>Master Passphrase per cifratura *</span>
-                <input type="password" id="admPassphrase" class="form-input" placeholder="Passphrase di team per AES-GCM" autocomplete="off" />
+                <input type="password" id="admPassphrase" class="form-input" placeholder="Passphrase di team per AES-GCM" autocomplete="new-password" />
               </label>
               <label class="field field-checkbox">
                 <input type="checkbox" id="admActive" checked />
@@ -887,15 +887,15 @@
             <div class="form-grid">
               <label class="field">
                 <span>Vecchia Passphrase *</span>
-                <input type="password" id="rotOldPass" class="form-input" placeholder="Passphrase attuale" autocomplete="off" />
+                <input type="password" id="rotOldPass" class="form-input" placeholder="Passphrase attuale" autocomplete="new-password" />
               </label>
               <label class="field">
                 <span>Nuova Passphrase *</span>
-                <input type="password" id="rotNewPass" class="form-input" placeholder="Nuova passphrase" autocomplete="off" />
+                <input type="password" id="rotNewPass" class="form-input" placeholder="Nuova passphrase" autocomplete="new-password" />
               </label>
               <label class="field">
                 <span>Conferma Nuova Passphrase *</span>
-                <input type="password" id="rotConfirmPass" class="form-input" placeholder="Ripeti nuova passphrase" autocomplete="off" />
+                <input type="password" id="rotConfirmPass" class="form-input" placeholder="Ripeti nuova passphrase" autocomplete="new-password" />
               </label>
             </div>
             <div class="settings-actions">
@@ -972,7 +972,7 @@
       <div class="modal-body">
         <div class="field" style="margin-bottom: 16px;">
           <label for="masterKeyInput">Master Passphrase (decifratura secret)</label>
-          <input type="password" id="masterKeyInput" class="form-input" placeholder="Passphrase per decifrare il secret" autocomplete="off" />
+          <input type="password" id="masterKeyInput" class="form-input" placeholder="Passphrase per decifrare il secret" autocomplete="new-password" />
           <span class="helper-text" style="margin-top: 6px;">Salvata solo nella sessione corrente del browser per decifrare i client secret cifrati.</span>
         </div>
 

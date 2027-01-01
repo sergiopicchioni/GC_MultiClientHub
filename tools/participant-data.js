@@ -18,6 +18,7 @@
     acd: 'Coda (ACD)',
     ivr: 'IVR',
     workflow: 'Flusso (Architect)',
+    bot: 'Bot',
     external: 'Esterno',
     voicemail: 'Voicemail',
     station: 'Stazione',
@@ -30,6 +31,11 @@
   const pdState = {
     running: false,
     cancel: false,
+    searchGen: 0,
+    guideGen: 0,
+    compareGen: 0,
+    transcriptGen: 0,
+    jsonPrettyCache: new Map(),
     conversation: null,
     source: '',
     userMap: {},
@@ -44,6 +50,10 @@
     selectedParticipantId: null,
     overwriteMap: {}
   };
+
+  function getParticipantKey(p, idx) {
+    return (p && p.participantId) ? p.participantId : `idx-${idx + 1}`;
+  }
 
   function extractSkillIds(rawVal) {
     if (rawVal == null) return [];
@@ -61,7 +71,11 @@
       try {
         const sk = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/routing/skills/${encodeURIComponent(id)}`);
         if (sk && sk.id) cache[sk.id.toLowerCase()] = sk;
-      } catch {}
+      } catch (err) {
+        if (err && err.status !== 404) {
+          console.warn(`Skill lookup failed (${id}):`, err.message);
+        }
+      }
     }));
     return cache;
   }
@@ -177,6 +191,7 @@
       const pQueueId = p.queueId || (p.queue && p.queue.id) || null;
       const pQueueName = p.queueName || (p.queue && p.queue.name) || '';
 
+      let participantWrapupEmitted = false;
       ['calls', 'chats', 'emails', 'messages', 'callbacks', 'videos'].forEach((mediaListKey) => {
         (p[mediaListKey] || []).forEach((m) => {
           if (!firstDirection && m.direction) firstDirection = m.direction;
@@ -221,6 +236,24 @@
               wrapUpNote: wNote,
               wrapUpTags: wTags
             });
+          } else if (m.startHoldTime && !m.endHoldTime) {
+            mSegments.push({
+              segmentType: 'interact',
+              segmentStart: m.connectedTime || p.startTime,
+              segmentEnd: m.startHoldTime,
+              queueId: pQueueId
+            });
+            mSegments.push({
+              segmentType: 'hold',
+              segmentStart: m.startHoldTime,
+              segmentEnd: m.disconnectedTime || p.endTime || new Date().toISOString(),
+              queueId: pQueueId,
+              disconnectType: mDisc,
+              wrapUpCode: wCode,
+              wrapUpName: wName,
+              wrapUpNote: wNote,
+              wrapUpTags: wTags
+            });
           } else {
             mSegments.push({
               segmentType: p.purpose === 'ivr' ? 'ivr' : (p.purpose === 'acd' ? 'acd' : 'interact'),
@@ -235,9 +268,10 @@
             });
           }
 
-          if (wrapup.endTime && wrapup.durationSeconds) {
+          if (!participantWrapupEmitted && wrapup.endTime && wrapup.durationSeconds) {
             const wEndMs = new Date(wrapup.endTime).getTime();
             if (!isNaN(wEndMs)) {
+              participantWrapupEmitted = true;
               mSegments.push({
                 segmentType: 'wrapup',
                 segmentStart: new Date(wEndMs - wrapup.durationSeconds * 1000).toISOString(),
@@ -298,7 +332,9 @@
       };
     });
 
-    const startCandidates = [raw.startTime].concat((raw.participants || []).map((p) => p.startTime)).filter(Boolean).sort();
+    const startCandidates = [raw.startTime].concat((raw.participants || []).map((p) => p.startTime))
+      .filter(Boolean)
+      .sort((a, b) => (Date.parse(a) || 0) - (Date.parse(b) || 0));
     const firstStart = startCandidates[0] || null;
     return {
       conversationId: raw.id,
@@ -311,16 +347,20 @@
     };
   }
 
-  async function fetchRealtime(convId) {
-    setStatus('Step 1: Ricerca immediata (Real-time API)...', 'busy');
-    const raw = await window.MultiClientApp.clientApiFetch(`/api/v2/conversations/${encodeURIComponent(convId)}`);
+  async function fetchRealtime(convId, opts = {}) {
+    const statusFn = opts.statusFn || setStatus;
+    const client = opts.client || window.MultiClientApp.getActiveClient();
+    statusFn('Step 1: Ricerca immediata (Real-time API)...', 'busy');
+    const raw = await window.MultiClientApp.clientApiFetchFor(client, `/api/v2/conversations/${encodeURIComponent(convId)}`);
     return normalizeRealtimeConversation(raw);
   }
 
   // Query sincrona su ultimi 30 gg (copre chiamate chiuse oggi / intra-day prima che il Data Lake consolidi)
-  async function fetchAnalyticsSync30Days(convId) {
-    setStatus('Step 2: Ricerca sincrona ultimi 30 giorni...', 'busy');
-    const res = await window.MultiClientApp.clientApiFetch('/api/v2/analytics/conversations/details/query', {
+  async function fetchAnalyticsSync30Days(convId, opts = {}) {
+    const statusFn = opts.statusFn || setStatus;
+    const client = opts.client || window.MultiClientApp.getActiveClient();
+    statusFn('Step 2: Ricerca sincrona ultimi 30 giorni...', 'busy');
+    const res = await window.MultiClientApp.clientApiFetchFor(client, '/api/v2/analytics/conversations/details/query', {
       method: 'POST',
       body: JSON.stringify({
         interval: daysInterval(30, 0),
@@ -335,11 +375,14 @@
     return list.find((c) => String(c.conversationId).toLowerCase() === convId.toLowerCase()) || null;
   }
 
-  async function fetchAnalyticsJob(convId, interval, label = '') {
-    const api = window.MultiClientApp.clientApiFetch;
-    setStatus(`Step 3: Creazione job storico ${label}...`, 'busy');
+  async function fetchAnalyticsJob(convId, interval, label = '', opts = {}) {
+    const app = window.MultiClientApp;
+    const client = opts.client || app.getActiveClient();
+    const statusFn = opts.statusFn || setStatus;
+    const cancelCheck = opts.checkCancel || checkCancel;
+    statusFn(`Step 3: Creazione job storico ${label}...`, 'busy');
 
-    const job = await api('/api/v2/analytics/conversations/details/jobs', {
+    const job = await app.clientApiFetchFor(client, '/api/v2/analytics/conversations/details/jobs', {
       method: 'POST',
       body: JSON.stringify({
         interval,
@@ -357,11 +400,11 @@
     const started = Date.now();
     let tries = 0;
     while (true) {
-      checkCancel();
-      const j = await api(`/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}`);
+      cancelCheck();
+      const j = await app.clientApiFetchFor(client, `/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}`);
       const st = (j && j.state) || '';
       const secs = Math.round((Date.now() - started) / 1000);
-      setStatus(`Job storico ${label} (${jobId.slice(0, 8)}...) — stato: ${st} (${secs}s)`, 'busy');
+      statusFn(`Job storico ${label} (${jobId.slice(0, 8)}...) — stato: ${st} (${secs}s)`, 'busy');
 
       if (st === 'FULFILLED') break;
       if (st === 'FAILED' || st === 'CANCELLED' || st === 'EXPIRED') {
@@ -374,14 +417,14 @@
       await sleep(tries < 10 ? 2000 : 4000);
     }
 
-    setStatus('Lettura risultati Job storico...', 'busy');
+    statusFn('Lettura risultati Job storico...', 'busy');
     const found = [];
     let cursor = null;
     let pages = 0;
     do {
-      checkCancel();
+      cancelCheck();
       const q = `?pageSize=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-      const r = await api(`/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}/results${q}`);
+      const r = await app.clientApiFetchFor(client, `/api/v2/analytics/conversations/details/jobs/${encodeURIComponent(jobId)}/results${q}`);
       (r.conversations || []).forEach((c) => found.push(c));
       cursor = r.cursor || null;
       pages++;
@@ -421,6 +464,15 @@
 
     pdState.running = true;
     pdState.cancel = false;
+    const myGen = ++pdState.searchGen;
+    const isStale = () => pdState.cancel || myGen !== pdState.searchGen;
+    const localCheckCancel = () => {
+      if (isStale()) {
+        const err = new Error('Ricerca annullata.');
+        err.cancelled = true;
+        throw err;
+      }
+    };
     $('pdSearchBtn').disabled = true;
     $('pdCancelBtn').classList.remove('hidden');
     $('pdResultCard').classList.add('hidden');
@@ -435,7 +487,8 @@
       // 1. Real-time API (entro ~60gg)
       if (mode === 'realtime' || mode === 'auto') {
         try {
-          const rtConv = await fetchRealtime(convId);
+          const rtConv = await fetchRealtime(convId, { client });
+          localCheckCancel();
           if (mode === 'realtime' || hasAnyAttributes(rtConv)) {
             conv = rtConv;
             source = 'Real-time API';
@@ -450,32 +503,35 @@
             }
           }
         } catch (rtErr) {
+          if (rtErr.cancelled) throw rtErr;
           if (mode === 'realtime') throw rtErr;
         }
       }
 
       // 2. Sync Analytics Query (ultimi 30 giorni)
       if (!conv && mode === 'auto') {
-        checkCancel();
+        localCheckCancel();
         try {
-          const syncConv = await fetchAnalyticsSync30Days(convId);
+          const syncConv = await fetchAnalyticsSync30Days(convId, { client });
+          localCheckCancel();
           if (syncConv) {
             conv = syncConv;
             source = 'Analytics Sync (ultimi 30 gg)';
           }
-        } catch {
+        } catch (syncErr) {
+          if (syncErr.cancelled) throw syncErr;
           // Procedi col job asincrono se sync fallisce
         }
       }
 
       // 3. Analytics Details Job (storico)
       if (!conv && (mode === 'analytics' || mode === 'auto')) {
-        checkCancel();
+        localCheckCancel();
         if (derivedInterval) {
-          conv = await fetchAnalyticsJob(convId, derivedInterval, '(slot da startTime)');
+          conv = await fetchAnalyticsJob(convId, derivedInterval, '(slot da startTime)', { client, checkCancel: localCheckCancel });
           if (conv) source = 'Analytics Details Job (slot automatico)';
         } else if (customInterval) {
-          conv = await fetchAnalyticsJob(convId, customInterval, '');
+          conv = await fetchAnalyticsJob(convId, customInterval, '', { client, checkCancel: localCheckCancel });
           if (conv) source = 'Analytics Details Job';
         } else {
           // Scansione automatica finestre storiche
@@ -483,16 +539,25 @@
             { label: '30–180 gg fa', interval: daysInterval(180, 30) },
             { label: '180–365 gg fa', interval: daysInterval(365, 180) }
           ];
+          let lastJobErr = null;
           for (const w of windows) {
-            checkCancel();
-            conv = await fetchAnalyticsJob(convId, w.interval, w.label);
-            if (conv) {
-              source = `Analytics Details Job (${w.label})`;
-              break;
+            localCheckCancel();
+            try {
+              conv = await fetchAnalyticsJob(convId, w.interval, w.label, { client, checkCancel: localCheckCancel });
+              if (conv) {
+                source = `Analytics Details Job (${w.label})`;
+                break;
+              }
+            } catch (wErr) {
+              if (wErr.cancelled) throw wErr;
+              lastJobErr = wErr;
             }
           }
+          if (!conv && lastJobErr) throw lastJobErr;
         }
       }
+
+      localCheckCancel();
 
       if (!conv && fallbackRtConv) {
         conv = fallbackRtConv;
@@ -507,23 +572,24 @@
       pdState.conversation = conv;
       pdState.source = source;
       setStatus('Risoluzione nomi code, utenti, wrap-up e skill...', 'busy');
-      const uIds = [];
-      const qIds = [];
-      const wIds = [];
+      const uSet = new Set();
+      const qSet = new Set();
+      const wSet = new Set();
       (conv.participants || []).forEach((p) => {
-        if (p.userId) uIds.push(p.userId);
+        if (p.userId) uSet.add(p.userId);
         (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
-          if (seg.queueId) qIds.push(seg.queueId);
-          if (seg.wrapUpCode && !seg.wrapUpName && UUID_RE.test(seg.wrapUpCode)) wIds.push(seg.wrapUpCode);
+          if (seg.queueId) qSet.add(seg.queueId);
+          if (seg.wrapUpCode && !seg.wrapUpName && UUID_RE.test(seg.wrapUpCode)) wSet.add(seg.wrapUpCode);
         }));
       });
       const sIds = collectConversationSkillIds(conv);
       const [uMap, qMap, wMap, sMap] = await Promise.all([
-        app.resolveUserNames(client, uIds),
-        app.resolveQueueNames(client, qIds),
-        app.resolveWrapupNames(client, wIds),
+        app.resolveUserNames(client, Array.from(uSet)),
+        app.resolveQueueNames(client, Array.from(qSet)),
+        app.resolveWrapupNames(client, Array.from(wSet)),
         resolveSkillNames(client, sIds)
       ]);
+      localCheckCancel();
       pdState.userMap = uMap || {};
       pdState.queueMap = qMap || {};
       pdState.wrapupMap = wMap || {};
@@ -532,16 +598,18 @@
       setStatus(`Conversazione trovata (${source}).`, 'ok');
       renderResult();
     } catch (e) {
-      if (e.cancelled) {
-        setStatus('Ricerca annullata.', '');
+      if (e.cancelled || myGen !== pdState.searchGen) {
+        if (myGen === pdState.searchGen) setStatus('Ricerca annullata.', '');
       } else {
         setStatus(`Errore: ${e.message}`, 'err');
         app.showAlert(`Errore Analisi Interazione: ${e.message}`, 'error');
       }
     } finally {
-      pdState.running = false;
-      $('pdSearchBtn').disabled = false;
-      $('pdCancelBtn').classList.add('hidden');
+      if (myGen === pdState.searchGen) {
+        pdState.running = false;
+        $('pdSearchBtn').disabled = false;
+        $('pdCancelBtn').classList.add('hidden');
+      }
     }
   }
 
@@ -558,7 +626,7 @@
   }
 
   function purposeClass(p) {
-    return ['customer', 'agent', 'user', 'acd', 'ivr', 'workflow'].includes(p) ? p : 'other';
+    return ['customer', 'agent', 'user', 'acd', 'ivr', 'workflow', 'bot'].includes(p) ? p : 'other';
   }
 
   function highlight(text, term) {
@@ -584,12 +652,21 @@
     const t = s.trim();
     let mainNode;
     if (t && (t[0] === '{' || t[0] === '[')) {
-      try {
-        const pretty = JSON.stringify(JSON.parse(t), null, 2);
+      let pretty = pdState.jsonPrettyCache.get(t);
+      if (pretty === undefined) {
+        try {
+          pretty = JSON.stringify(JSON.parse(t), null, 2);
+          if (pdState.jsonPrettyCache.size > 500) pdState.jsonPrettyCache.clear();
+          pdState.jsonPrettyCache.set(t, pretty);
+        } catch {
+          pretty = null;
+        }
+      }
+      if (pretty !== null) {
         const pre = el('pre');
         pre.appendChild(highlight(pretty, term));
         mainNode = pre;
-      } catch {}
+      }
     }
     if (!mainNode) mainNode = highlight(s, term);
 
@@ -1008,7 +1085,7 @@
     const selectedId = pdState.selectedParticipantId;
 
     if (selectedId) {
-      const selP = parts.find((p, i) => (p.participantId || String(i + 1)) === selectedId);
+      const selP = parts.find((p, i) => getParticipantKey(p, i) === selectedId);
       const selName = selP ? participantDisplayName(selP, String(conv.originatingDirection || '').toLowerCase()) : selectedId;
       const clearBtn = el('button', { type: 'button', title: 'Rimuovi filtro partecipante', 'aria-label': 'Rimuovi filtro partecipante', text: '×' });
       clearBtn.addEventListener('click', () => {
@@ -1026,7 +1103,7 @@
     let shown = 0;
 
     parts.forEach((p, idx) => {
-      const pid = p.participantId || String(idx + 1);
+      const pid = getParticipantKey(p, idx);
       const all = attrEntries(p);
       const entries = all.filter(([k, v]) => matches(k, v, term));
       if (only && all.length === 0) return;
@@ -1202,7 +1279,7 @@
     const parts = (conv.participants || []).map((p, idx) => {
       const range = participantRange(p);
       const startMs = range.start ? new Date(range.start).getTime() : Number.MAX_SAFE_INTEGER;
-      return { p, pid: p.participantId || String(idx + 1), startMs: isNaN(startMs) ? Number.MAX_SAFE_INTEGER : startMs, idx };
+      return { p, pid: getParticipantKey(p, idx), startMs: isNaN(startMs) ? Number.MAX_SAFE_INTEGER : startMs, idx };
     });
     parts.sort((a, b) => a.startMs - b.startMs || a.idx - b.idx);
 
@@ -1339,7 +1416,7 @@
       if (p.purpose === 'acd' && queueName) label = queueName;
       else if ((p.purpose === 'ivr' || p.purpose === 'workflow' || p.purpose === 'bot') && flowName) label = flowName;
 
-      const pid = p.participantId || `idx-${idx + 1}`;
+      const pid = getParticipantKey(p, idx);
       const { segs, breakdown, maxNonWrapupEndMs, maxWrapupEndMs } = collectSegmentsForParticipant(p);
 
       return {
@@ -1567,6 +1644,12 @@
         row.appendChild(track);
         row.appendChild(rightCol);
         row.addEventListener('click', () => toggleParticipantFilter(st.pid));
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleParticipantFilter(st.pid);
+          }
+        });
         ganttWrap.appendChild(row);
       });
 
@@ -1699,6 +1782,12 @@
       if (badges.childNodes.length) stepEl.appendChild(badges);
 
       stepEl.addEventListener('click', () => toggleParticipantFilter(st.pid));
+      stepEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleParticipantFilter(st.pid);
+        }
+      });
       track.appendChild(stepEl);
     });
 
@@ -1732,9 +1821,15 @@
     }
     const unique = Array.from(new Set(candidates));
     if (unique.length === 1) {
-      return { type: 'dimension', dimension, operator: 'matches', value: unique[0] };
+      return { isOr: false, filter: { type: 'dimension', dimension, operator: 'matches', value: unique[0] } };
     }
-    return null;
+    return {
+      isOr: true,
+      filter: {
+        type: 'or',
+        predicates: unique.map((v) => ({ type: 'dimension', dimension, operator: 'matches', value: v }))
+      }
+    };
   }
 
   function getGuidedInterval() {
@@ -1792,6 +1887,7 @@
 
     const btn = $('pdGuideSearchBtn');
     const resultsBox = $('pdGuideResults');
+    const myGuideGen = ++pdState.guideGen;
     btn.disabled = true;
     if (pageNumber === 1) {
       resultsBox.classList.add('hidden');
@@ -1803,27 +1899,15 @@
       const orFilters = [];
 
       if (ani) {
-        const single = buildPhonePredicates('ani', ani);
-        if (single) predicates.push(single);
-        else {
-          const alts = Array.from(new Set([ani, `tel:${ani}`, (!ani.startsWith('+') && /^\d+$/.test(ani)) ? `tel:+${ani}` : null].filter(Boolean)));
-          orFilters.push({
-            type: 'or',
-            predicates: alts.map((v) => ({ type: 'dimension', dimension: 'ani', operator: 'matches', value: v }))
-          });
-        }
+        const resAni = buildPhonePredicates('ani', ani);
+        if (resAni.isOr) orFilters.push(resAni.filter);
+        else predicates.push(resAni.filter);
       }
 
       if (dnis) {
-        const single = buildPhonePredicates('dnis', dnis);
-        if (single) predicates.push(single);
-        else {
-          const alts = Array.from(new Set([dnis, `tel:${dnis}`, (!dnis.startsWith('+') && /^\d+$/.test(dnis)) ? `tel:+${dnis}` : null].filter(Boolean)));
-          orFilters.push({
-            type: 'or',
-            predicates: alts.map((v) => ({ type: 'dimension', dimension: 'dnis', operator: 'matches', value: v }))
-          });
-        }
+        const resDnis = buildPhonePredicates('dnis', dnis);
+        if (resDnis.isOr) orFilters.push(resDnis.filter);
+        else predicates.push(resDnis.filter);
       }
 
       if (userTxt) {
@@ -1895,10 +1979,11 @@
         queryPayload.segmentFilters = segmentFilters;
       }
 
-      const res = await app.clientApiFetch('/api/v2/analytics/conversations/details/query', {
+      const res = await app.clientApiFetchFor(client, '/api/v2/analytics/conversations/details/query', {
         method: 'POST',
         body: JSON.stringify(queryPayload)
       });
+      if (myGuideGen !== pdState.guideGen) return;
 
       const list = (res && res.conversations) || [];
       const totalHits = res && res.totalHits != null ? Number(res.totalHits) : null;
@@ -1907,27 +1992,28 @@
         return;
       }
 
-      const uIds = [];
-      const qIds = [];
+      const uSet = new Set();
+      const qSet = new Set();
       list.forEach((c) => (c.participants || []).forEach((p) => {
-        if (p.userId) uIds.push(p.userId);
+        if (p.userId) uSet.add(p.userId);
         (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
-          if (seg.queueId) qIds.push(seg.queueId);
+          if (seg.queueId) qSet.add(seg.queueId);
         }));
       }));
       const [uMap, qMap] = await Promise.all([
-        app.resolveUserNames(client, uIds),
-        app.resolveQueueNames(client, qIds)
+        app.resolveUserNames(client, Array.from(uSet)),
+        app.resolveQueueNames(client, Array.from(qSet))
       ]);
+      if (myGuideGen !== pdState.guideGen) return;
 
       const totalPages = totalHits != null ? Math.max(1, Math.ceil(totalHits / pageSize)) : null;
       const hitLabel = totalHits != null ? `${totalHits} totali` : `${list.length} in pagina`;
       setGuideStatus(`Trovate ${hitLabel} (pagina ${pageNumber}${totalPages ? ` di ${totalPages}` : ''}).`, 'ok');
       renderGuidedResults(list, uMap || {}, qMap || {}, { pageNumber, pageSize, totalHits, totalPages });
     } catch (e) {
-      setGuideStatus(`Errore: ${e.message}`, 'err');
+      if (myGuideGen === pdState.guideGen) setGuideStatus(`Errore: ${e.message}`, 'err');
     } finally {
-      btn.disabled = false;
+      if (myGuideGen === pdState.guideGen) btn.disabled = false;
     }
   }
 
@@ -2086,17 +2172,25 @@
     bar.classList.remove('hidden');
   }
 
-  async function fetchConversationSnapshotForCompare(convId) {
+  async function fetchConversationSnapshotForCompare(convId, statusFn, myCompareGen) {
     const app = window.MultiClientApp;
     const client = app.getActiveClient();
     if (!client) throw new Error('Nessun cliente attivo.');
+    const checkCompareCancel = () => {
+      if (myCompareGen !== pdState.compareGen) {
+        const err = new Error('Confronto annullato.');
+        err.cancelled = true;
+        throw err;
+      }
+    };
 
     let conv = null;
     let source = '';
     let derivedInterval = null;
 
     try {
-      const rtConv = await fetchRealtime(convId);
+      const rtConv = await fetchRealtime(convId, { client, statusFn });
+      checkCompareCancel();
       if (hasAnyAttributes(rtConv)) {
         conv = rtConv;
         source = 'Real-time API';
@@ -2106,45 +2200,52 @@
           derivedInterval = `${new Date(stMs - 3600000).toISOString()}/${new Date(stMs + 48 * 3600000).toISOString()}`;
         }
       }
-    } catch {}
+    } catch (err) {
+      if (err.cancelled) throw err;
+    }
 
     if (!conv && !derivedInterval) {
       try {
-        const syncConv = await fetchAnalyticsSync30Days(convId);
+        const syncConv = await fetchAnalyticsSync30Days(convId, { client, statusFn });
+        checkCompareCancel();
         if (syncConv) {
           conv = syncConv;
           source = 'Analytics Sync (ultimi 30 gg)';
         }
-      } catch {}
+      } catch (err) {
+        if (err.cancelled) throw err;
+      }
     }
 
     if (!conv) {
       if (derivedInterval) {
-        conv = await fetchAnalyticsJob(convId, derivedInterval, '(confronto)');
+        conv = await fetchAnalyticsJob(convId, derivedInterval, '(confronto)', { client, statusFn, checkCancel: checkCompareCancel });
         if (conv) source = 'Analytics Details Job';
       } else {
-        conv = await fetchAnalyticsJob(convId, daysInterval(180, 0), '(confronto 180gg)');
+        conv = await fetchAnalyticsJob(convId, daysInterval(180, 0), '(confronto 180gg)', { client, statusFn, checkCancel: checkCompareCancel });
         if (conv) source = 'Analytics Details Job (180 gg)';
       }
     }
 
+    checkCompareCancel();
     if (!conv) throw new Error(`Conversazione ${convId} non trovata.`);
 
-    const uIds = [];
-    const qIds = [];
-    const wIds = [];
+    const uSet = new Set();
+    const qSet = new Set();
+    const wSet = new Set();
     (conv.participants || []).forEach((p) => {
-      if (p.userId) uIds.push(p.userId);
+      if (p.userId) uSet.add(p.userId);
       (p.sessions || []).forEach((s) => (s.segments || []).forEach((seg) => {
-        if (seg.queueId) qIds.push(seg.queueId);
-        if (seg.wrapUpCode && !seg.wrapUpName && UUID_RE.test(seg.wrapUpCode)) wIds.push(seg.wrapUpCode);
+        if (seg.queueId) qSet.add(seg.queueId);
+        if (seg.wrapUpCode && !seg.wrapUpName && UUID_RE.test(seg.wrapUpCode)) wSet.add(seg.wrapUpCode);
       }));
     });
     const [uMap, qMap, wMap] = await Promise.all([
-      app.resolveUserNames(client, uIds),
-      app.resolveQueueNames(client, qIds),
-      app.resolveWrapupNames(client, wIds)
+      app.resolveUserNames(client, Array.from(uSet)),
+      app.resolveQueueNames(client, Array.from(qSet)),
+      app.resolveWrapupNames(client, Array.from(wSet))
     ]);
+    checkCompareCancel();
 
     return {
       conv,
@@ -2171,21 +2272,30 @@
     if (!pdState.conversation) return;
 
     const btn = $('pdCompareRunBtn');
+    const myCompareGen = ++pdState.compareGen;
+    const compareStatusFn = (txt, kind) => {
+      if (myCompareGen !== pdState.compareGen) return;
+      statusEl.textContent = txt;
+      statusEl.className = 'pd-status' + (kind ? ` ${kind}` : '');
+    };
     btn.disabled = true;
-    statusEl.textContent = `Caricamento ${targetId}...`;
-    statusEl.className = 'pd-status busy';
+    compareStatusFn(`Caricamento ${targetId}...`, 'busy');
 
     try {
       const snapA = captureCurrentSnapshot();
-      const snapB = await fetchConversationSnapshotForCompare(targetId);
+      const snapB = await fetchConversationSnapshotForCompare(targetId, compareStatusFn, myCompareGen);
+      if (myCompareGen !== pdState.compareGen) return;
       statusEl.textContent = '';
+      statusEl.className = 'pd-status';
       $('pdCompareBar').classList.add('hidden');
       renderDiffPanel(snapA, snapB);
     } catch (e) {
-      statusEl.textContent = `Errore: ${e.message}`;
-      statusEl.className = 'pd-status err';
+      if (!e.cancelled && myCompareGen === pdState.compareGen) {
+        statusEl.textContent = `Errore: ${e.message}`;
+        statusEl.className = 'pd-status err';
+      }
     } finally {
-      btn.disabled = false;
+      if (myCompareGen === pdState.compareGen) btn.disabled = false;
     }
   }
 
@@ -2333,6 +2443,8 @@
     const convId = conv.id || conv.conversationId;
     if (!convId) return;
 
+    const myTransGen = ++pdState.transcriptGen;
+    const client = window.MultiClientApp.getActiveClient();
     btn.disabled = true;
     btn.textContent = 'Caricamento trascrizione...';
     if (modalTitle) modalTitle.textContent = `Trascrizione Interazione · ${convId}`;
@@ -2347,9 +2459,19 @@
       let rawTranscriptJson = null;
 
       if (kind === 'chat') {
-        const res = await app.clientApiFetch(`/api/v2/conversations/chats/${encodeURIComponent(convId)}/messages`);
-        rawTranscriptJson = res;
-        ((res && res.entities) || []).forEach((m) => {
+        const allChatEntities = [];
+        let pageNum = 1;
+        let nextUri = `/api/v2/conversations/chats/${encodeURIComponent(convId)}/messages?pageSize=100`;
+        while (nextUri && pageNum <= 25) {
+          const res = await app.clientApiFetchFor(client, nextUri);
+          if (myTransGen !== pdState.transcriptGen || modal.classList.contains('hidden')) return;
+          const ents = (res && res.entities) || [];
+          allChatEntities.push(...ents);
+          nextUri = (res && res.nextUri) ? res.nextUri : null;
+          pageNum++;
+        }
+        rawTranscriptJson = { entities: allChatEntities };
+        allChatEntities.forEach((m) => {
           const senderName = (m.sender && m.sender.id) || m.senderType || 'Partecipante';
           const isOut = String(m.senderType || '').toLowerCase() === 'agent' || String(m.senderType || '').toLowerCase() === 'workflow';
           items.push({
@@ -2360,7 +2482,8 @@
           });
         });
       } else {
-        const msgConv = await app.clientApiFetch(`/api/v2/conversations/messages/${encodeURIComponent(convId)}`);
+        const msgConv = await app.clientApiFetchFor(client, `/api/v2/conversations/messages/${encodeURIComponent(convId)}`);
+        if (myTransGen !== pdState.transcriptGen || modal.classList.contains('hidden')) return;
         const metaById = new Map();
         const msgIds = [];
         (msgConv.participants || []).forEach((p) => {
@@ -2383,10 +2506,11 @@
         const uniqueIds = Array.from(new Set(msgIds));
         for (let i = 0; i < uniqueIds.length; i += 50) {
           const chunk = uniqueIds.slice(i, i + 50);
-          const bulk = await app.clientApiFetch(`/api/v2/conversations/messages/${encodeURIComponent(convId)}/messages/bulk`, {
+          const bulk = await app.clientApiFetchFor(client, `/api/v2/conversations/messages/${encodeURIComponent(convId)}/messages/bulk`, {
             method: 'POST',
             body: JSON.stringify(chunk)
           });
+          if (myTransGen !== pdState.transcriptGen || modal.classList.contains('hidden')) return;
           const bulkEntities = (bulk && bulk.entities) || (Array.isArray(bulk) ? bulk : []);
           bulkAll.push(...bulkEntities);
           bulkEntities.forEach((d) => {
@@ -2407,7 +2531,7 @@
         rawTranscriptJson = { conversation: msgConv, messages: bulkAll };
       }
 
-      items.sort((a, b) => new Date(a.ts || 0) - new Date(b.ts || 0));
+      items.sort((a, b) => (Date.parse(a.ts || '') || 0) - (Date.parse(b.ts || '') || 0));
       modalBody.textContent = '';
 
       const rawJsonStr = JSON.stringify(rawTranscriptJson, null, 2);
@@ -2547,7 +2671,11 @@
       pdState.cancel = true;
     });
 
-    $('pdFilterInput').addEventListener('input', renderParticipants);
+    let pdFilterTimer = null;
+    $('pdFilterInput').addEventListener('input', () => {
+      clearTimeout(pdFilterTimer);
+      pdFilterTimer = setTimeout(renderParticipants, 180);
+    });
     $('pdViewSel').addEventListener('change', renderParticipants);
     $('pdOnlyWithData').addEventListener('change', renderParticipants);
 
@@ -2585,11 +2713,15 @@
     });
 
     window.addEventListener('mc:client-changed', () => {
+      pdState.cancel = true;
+      pdState.searchGen++;
+      pdState.guideGen++;
+      pdState.compareGen++;
+      pdState.transcriptGen++;
       pdState.conversation = null;
       $('pdResultCard').classList.add('hidden');
-      if ($('pdTranscriptBox')) {
-        $('pdTranscriptBox').textContent = '';
-        $('pdTranscriptBox').classList.add('hidden');
+      if ($('detailModal') && !$('detailModal').classList.contains('hidden')) {
+        $('detailModal').classList.add('hidden');
       }
       if ($('pdTranscriptBtn')) $('pdTranscriptBtn').classList.add('hidden');
       $('pdJobStatus').textContent = '';
@@ -2605,6 +2737,10 @@
       if (!convId) return;
       $('pdConvId').value = convId;
       window.MultiClientApp.switchTab('tab-participant');
+      if (pdState.running) {
+        pdState.cancel = true;
+        pdState.running = false;
+      }
       runSearch();
     });
   }

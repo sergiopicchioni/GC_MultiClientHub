@@ -125,6 +125,11 @@
       const err = new Error(msg);
       err.status = res.status;
       err.body = data;
+      const retryAfterRaw = res.headers && res.headers.get ? res.headers.get('Retry-After') : null;
+      if (retryAfterRaw) {
+        const parsedRa = Number(retryAfterRaw);
+        if (Number.isFinite(parsedRa)) err.retryAfter = parsedRa;
+      }
       throw err;
     }
     return data;
@@ -768,6 +773,11 @@
       const err = new Error(msg);
       err.status = res.status;
       err.body = data;
+      const retryAfterRaw = res.headers && res.headers.get ? res.headers.get('Retry-After') : null;
+      if (retryAfterRaw) {
+        const parsedRa = Number(retryAfterRaw);
+        if (Number.isFinite(parsedRa)) err.retryAfter = parsedRa;
+      }
       throw err;
     }
     return data;
@@ -832,6 +842,87 @@
       } catch {}
     }));
     return cache;
+  }
+
+  function escapeHtml(str) {
+    return String(str === undefined || str === null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function csvEscape(value) {
+    let s = String(value === undefined || value === null ? '' : value);
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = "'" + s;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
+  function downloadBlob(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function sleepWithAbort(ms, signal) {
+    if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+    if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+    return new Promise((resolve, reject) => {
+      const id = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      function onAbort() {
+        clearTimeout(id);
+        reject(new DOMException('Aborted', 'AbortError'));
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  async function clientApiFetchWithRetry(clientOrPath, pathOrOptions, maybeOptions = {}, retryCfg = {}) {
+    let client = state.selectedClient;
+    let path = clientOrPath;
+    let options = pathOrOptions || {};
+    let cfg = maybeOptions || {};
+    if (typeof clientOrPath === 'object' && clientOrPath !== null && typeof pathOrOptions === 'string') {
+      client = clientOrPath;
+      path = pathOrOptions;
+      options = maybeOptions || {};
+      cfg = retryCfg || {};
+    }
+    const maxRetries = Number.isFinite(cfg.maxRetries) ? cfg.maxRetries : 4;
+    const signal = options.signal || cfg.signal || null;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (signal && signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      try {
+        return await clientApiFetchFor(client, path, options);
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        if (err && err.status === 429 && attempt < maxRetries) {
+          let waitMs = Math.min(15000, 1800 * Math.pow(2, attempt)) + Math.floor(Math.random() * 450);
+          const ra = err.retryAfter;
+          if (ra && Number.isFinite(ra) && ra > 0) {
+            waitMs = Math.min(30000, ra * 1000 + 200);
+          }
+          await sleepWithAbort(waitMs, signal);
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   async function clientApiFetch(path, options = {}) {
@@ -1259,8 +1350,7 @@
       }
       try {
         if (gcAuth.isInsideIframe()) {
-          const token = await gcAuth.loginWithPopup();
-          if (token) gcAuth.storeToken(token);
+          await gcAuth.loginWithPopup();
           await onAuthenticatedBootstrap();
         } else {
           await gcAuth.loginWithRedirect();
@@ -1462,7 +1552,6 @@
     if (gcAuth.isInsideIframe()) {
       const auto = await gcAuth.autoLoginIfIframe();
       if (auto.token) {
-        gcAuth.storeToken(auto.token);
         await onAuthenticatedBootstrap();
         return;
       }
@@ -1486,12 +1575,17 @@
     getClientToken,
     clientApiFetch,
     clientApiFetchFor,
+    clientApiFetchWithRetry,
     resolveUserNames,
     resolveQueueNames,
     resolveWrapupNames,
     internalApiFetch,
     reloadClients: loadClientsFromDatatable,
-    showAlert
+    showAlert,
+    escapeHtml,
+    csvEscape,
+    downloadBlob,
+    sleepWithAbort
   };
 
   document.addEventListener('DOMContentLoaded', initApp);

@@ -8,7 +8,7 @@ Applicazione web multi-cliente e multi-tool per operare su più org Genesys Clou
 2. **Architect Data Table:** contiene l'elenco dei clienti (`key`, `clientName`, `env`, `region`, `clientId`, `clientSecretEnc`, `active`) con il `clientSecret` cifrato lato client in **AES-256-GCM + PBKDF2**.
 3. **Org Cliente (`client_credentials`):** selezionato il cliente, l'app decifra il secret in memoria tramite la Master Passphrase e ottiene il token sull'org del cliente, esponendo `window.MultiClientApp.clientApiFetch()` a tutti i tab/tool.
 
-> **Nota CORS:** il login PKCE sull'org interna funziona nativamente nel browser. La chiamata `client_credentials` verso `login.<region>/oauth/token` dell'org cliente richiede l'estensione **CORS Unblock** attiva nel browser.
+> **Nota CORS:** il login PKCE sull'org interna funziona nativamente nel browser. Per le chiamate `client_credentials` verso `login.<region>/oauth/token` e `api.<region>/api/...` dell'org cliente puoi configurare il micro-proxy Cloudflare incluso in `./cloudflare-worker/worker.js` (via `?proxyUrl=https://...workers.dev` o dalle Impostazioni), oppure utilizzare l'estensione **CORS Unblock** nel browser.
 
 ## Parametri Querystring
 
