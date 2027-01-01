@@ -59,6 +59,7 @@ https://sergiopicchioni.github.io/GC_MultiClientHub/?clientId=<PKCE_CLIENT_ID>&r
   - `billing:subscription:view`
 - **Conversation**
   - `conversation:communication:view`
+  - `conversation:message:view` *(necessario per visualizzare le trascrizioni Messaging/WhatsApp)*
 - **Directory**
   - `directory:group:view`
   - `directory:user:view`

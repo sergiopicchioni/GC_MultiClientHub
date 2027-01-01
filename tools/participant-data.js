@@ -867,6 +867,25 @@
     return list;
   }
 
+  function extractConversationFlows(conv) {
+    const seen = new Set();
+    const flows = [];
+    ((conv && conv.participants) || []).forEach((p) => {
+      (p.sessions || []).forEach((s) => {
+        if (s.flow && (s.flow.flowName || s.flow.flowId)) {
+          const fid = s.flow.flowId || '';
+          const fname = s.flow.flowName || fid;
+          const key = fid || fname;
+          if (!seen.has(key)) {
+            seen.add(key);
+            flows.push({ flowId: fid, flowName: fname });
+          }
+        }
+      });
+    });
+    return flows;
+  }
+
   function renderSummary(conv) {
     const parts = conv.participants || [];
     const withData = parts.filter((p) => attrEntries(p).length > 0).length;
@@ -882,6 +901,25 @@
     box.appendChild(makeSummaryItem('External Tag', meta.externalTag || '—', meta.externalTag || null));
     box.appendChild(makeSummaryItem('Direzione', meta.direction));
     box.appendChild(makeSummaryItem('Coda', meta.queues));
+    const flows = extractConversationFlows(conv);
+    if (flows.length) {
+      const flowItem = el('div', { class: 'item' }, [
+        el('div', { class: 'k', text: flows.length > 1 ? 'Flussi coinvolti' : 'Flusso coinvolto' }),
+        el('div', { class: 'v' }, flows.map((f, idx) => {
+          const node = f.flowId
+            ? el('button', {
+              type: 'button',
+              class: 'pd-header-link',
+              title: `Apri flow ${f.flowId} in Audit Explorer`,
+              text: f.flowName
+            })
+            : document.createTextNode(f.flowName);
+          if (f.flowId) node.addEventListener('click', () => openAuditGuid(f.flowId));
+          return idx > 0 ? [document.createTextNode(', '), node] : [node];
+        }).flat())
+      ]);
+      box.appendChild(flowItem);
+    }
     box.appendChild(makeSummaryItem('Inizio', fmtDate(conv.conversationStart)));
     box.appendChild(makeSummaryItem('Fine', fmtDate(conv.conversationEnd)));
     box.appendChild(makeSummaryItem('Durata', dur));
@@ -1088,10 +1126,6 @@
     pdState.ganttScaleMode = 'auto';
     pdState.overwriteMap = computeOverwrites(conv);
 
-    if ($('pdTranscriptBox')) {
-      $('pdTranscriptBox').textContent = '';
-      $('pdTranscriptBox').classList.add('hidden');
-    }
     if ($('pdTranscriptBtn')) {
       const mediaTypes = new Set();
       (conv.participants || []).forEach((p) => {
@@ -1902,6 +1936,7 @@
       let dnisVal = '';
       const qNames = [];
       const agents = [];
+      const flowNames = extractConversationFlows(c).map((f) => f.flowName);
 
       (c.participants || []).forEach((p) => {
         if ((p.purpose === 'agent' || p.purpose === 'user') && p.userId) {
@@ -1942,6 +1977,7 @@
         el('td', { text: `${media || '—'} · ${formatCamelOrSlug(c.originatingDirection) || '—'}` }),
         el('td', { class: 'mono', text: `${aniVal || '—'} → ${dnisVal || '—'}` }),
         el('td', { text: qNames.join(', ') || '—' }),
+        el('td', { text: flowNames.join(', ') || '—' }),
         el('td', { text: agents.join(', ') || '—' }),
         el('td', { text: dur }),
         el('td', null, [pickBtn])
@@ -1956,6 +1992,7 @@
         el('th', { text: 'Tipo / Dir' }),
         el('th', { text: 'ANI → DNIS' }),
         el('th', { text: 'Coda' }),
+        el('th', { text: 'Flussi' }),
         el('th', { text: 'Agenti' }),
         el('th', { text: 'Durata' }),
         el('th', { text: '' })
@@ -2277,32 +2314,31 @@
   // =========================================================================
   async function loadAndRenderTranscript() {
     const conv = pdState.conversation;
-    const box = $('pdTranscriptBox');
     const btn = $('pdTranscriptBtn');
-    if (!conv || !box || !btn) return;
+    const modal = $('detailModal');
+    const modalTitle = $('detailModalTitle');
+    const modalBody = $('detailModalBody');
+    if (!conv || !btn || !modal || !modalBody) return;
 
     const convId = conv.id || conv.conversationId;
     if (!convId) return;
 
-    if (!box.classList.contains('hidden') && box.dataset.convId === convId) {
-      box.classList.add('hidden');
-      return;
-    }
-
     btn.disabled = true;
     btn.textContent = 'Caricamento trascrizione...';
-    box.classList.remove('hidden');
-    box.dataset.convId = convId;
-    box.textContent = '';
-    box.appendChild(el('div', { class: 'helper-text', text: 'Recupero messaggi della conversazione...' }));
+    if (modalTitle) modalTitle.textContent = `Trascrizione Interazione · ${convId}`;
+    modalBody.textContent = '';
+    modalBody.appendChild(el('div', { class: 'helper-text', text: 'Recupero messaggi della conversazione...' }));
+    modal.classList.remove('hidden');
 
     try {
       const app = window.MultiClientApp;
       const items = [];
       const kind = btn.dataset.mediaKind || 'message';
+      let rawTranscriptJson = null;
 
       if (kind === 'chat') {
         const res = await app.clientApiFetch(`/api/v2/conversations/chats/${encodeURIComponent(convId)}/messages`);
+        rawTranscriptJson = res;
         ((res && res.entities) || []).forEach((m) => {
           const senderName = (m.sender && m.sender.id) || m.senderType || 'Partecipante';
           const isOut = String(m.senderType || '').toLowerCase() === 'agent' || String(m.senderType || '').toLowerCase() === 'workflow';
@@ -2333,6 +2369,7 @@
           });
         });
 
+        const bulkAll = [];
         const uniqueIds = Array.from(new Set(msgIds));
         for (let i = 0; i < uniqueIds.length; i += 50) {
           const chunk = uniqueIds.slice(i, i + 50);
@@ -2340,7 +2377,9 @@
             method: 'POST',
             body: JSON.stringify(chunk)
           });
-          ((bulk && bulk.entities) || (Array.isArray(bulk) ? bulk : [])).forEach((d) => {
+          const bulkEntities = (bulk && bulk.entities) || (Array.isArray(bulk) ? bulk : []);
+          bulkAll.push(...bulkEntities);
+          bulkEntities.forEach((d) => {
             const meta = metaById.get(d.id) || {};
             const norm = d.normalizedMessage || {};
             const text = d.textBody
@@ -2355,22 +2394,29 @@
             });
           });
         }
+        rawTranscriptJson = { conversation: msgConv, messages: bulkAll };
       }
 
       items.sort((a, b) => new Date(a.ts || 0) - new Date(b.ts || 0));
-      box.textContent = '';
+      modalBody.textContent = '';
 
-      const closeBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-xs', text: 'Chiudi' });
-      closeBtn.addEventListener('click', () => box.classList.add('hidden'));
-      box.appendChild(el('div', { class: 'pd-transcript-head' }, [
-        el('strong', { text: `Trascrizione (${items.length} messaggi)` }),
-        closeBtn
+      const rawJsonStr = JSON.stringify(rawTranscriptJson, null, 2);
+      const copyTopBtn = el('button', { type: 'button', class: 'gc-btn gc-btn-secondary btn-sm', text: 'Copia JSON' });
+      copyTopBtn.addEventListener('click', () => {
+        copyText(rawJsonStr, 'JSON trascrizione copiato.');
+        copyTopBtn.textContent = 'Copiato!';
+        setTimeout(() => { copyTopBtn.textContent = 'Copia JSON'; }, 1600);
+      });
+
+      modalBody.appendChild(el('div', { class: 'pd-transcript-head' }, [
+        el('strong', { text: `${items.length} messaggi` }),
+        copyTopBtn
       ]));
 
       if (!items.length) {
-        box.appendChild(el('div', { class: 'pd-empty', text: 'Nessun messaggio disponibile per questa conversazione.' }));
+        modalBody.appendChild(el('div', { class: 'pd-empty', text: 'Nessun messaggio disponibile per questa conversazione.' }));
       } else {
-        const listEl = el('div', { class: 'pd-transcript-list' });
+        const listEl = el('div', { class: 'pd-transcript-list', style: 'margin-bottom: 14px;' });
         items.forEach((it) => {
           listEl.appendChild(el('div', { class: `pd-msg-bubble ${it.dir}` }, [
             el('div', { class: 'pd-msg-meta' }, [
@@ -2380,13 +2426,17 @@
             el('div', { class: 'pd-msg-text', text: it.text })
           ]));
         });
-        box.appendChild(listEl);
+        modalBody.appendChild(listEl);
       }
+
+      const rawDetails = el('details', { class: 'pd-raw' }, [
+        el('summary', { text: 'Mostra JSON grezzo trascrizione' }),
+        el('pre', { class: 'json-pre', text: rawJsonStr })
+      ]);
+      modalBody.appendChild(rawDetails);
     } catch (err) {
-      box.textContent = '';
-      box.classList.remove('hidden');
-      box.appendChild(el('div', { class: 'alert alert-warning', text: `Trascrizione non disponibile: ${err.message}` }));
-      window.MultiClientApp.showAlert(`Trascrizione non disponibile: ${err.message}`, 'warning');
+      modalBody.textContent = '';
+      modalBody.appendChild(el('div', { class: 'alert alert-warning', text: `Trascrizione non disponibile: ${err.message}` }));
     } finally {
       btn.disabled = false;
       btn.textContent = 'Visualizza Trascrizione';
