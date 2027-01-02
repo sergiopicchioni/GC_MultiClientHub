@@ -29,8 +29,24 @@ export function renderQualityGateSummary(state) {
 
   const warningsBanner = [];
   if (dependencyGraph?.degradedMode) {
+    if (dependencyGraph.degradedReason === 'NOT_INDEXED') {
+      warningsBanner.push(
+        `<div class="fi-alert fi-alert-warn"><strong>Modalità Degradata (Indice Dependency Tracking assente / 404):</strong> questa versione del flusso (es. flusso mai pubblicato o indice dependency tracking da rigenerare in Architect) non è indicizzata dalle API. L'analisi statica e l'estrazione delle dipendenze dal JSON di configurazione sono comunque state completate.${dependencyGraph.degradedDetail ? ` <span class="fi-muted-xs">(${escapeHtml(dependencyGraph.degradedDetail)})</span>` : ''}</div>`
+      );
+    } else {
+      warningsBanner.push(
+        '<div class="fi-alert fi-alert-warn"><strong>Modalità Degradata (403 Dependency Tracking):</strong> il ruolo OAuth non possiede <code>architect:dependencyTracking:view</code>. Le dipendenze sono estratte dal parsing del JSON di configurazione (flag <code>deleted</code> / <code>updated</code> da API non disponibili).</div>'
+      );
+    }
+  }
+  if (dependencyGraph?.versionFallbackNote) {
     warningsBanner.push(
-      '<div class="fi-alert fi-alert-warn"><strong>Modalità Degradata (403 Dependency Tracking):</strong> il ruolo OAuth non possiede <code>architect:dependencyTracking:view</code>. Le dipendenze sono estratte dal parsing del JSON di configurazione (flag <code>deleted</code> / <code>updated</code> da API non disponibili).</div>'
+      `<div class="fi-alert fi-alert-info">${escapeHtml(dependencyGraph.versionFallbackNote)}</div>`
+    );
+  }
+  if (dependencyGraph?.unindexedFlowNotes?.length > 0) {
+    warningsBanner.push(
+      `<div class="fi-alert fi-alert-info">Alcuni sub-flow (${dependencyGraph.unindexedFlowNotes.length}) non risultano indicizzati nel Dependency Tracking API e sono stati analizzati solo tramite configurazione JSON.</div>`
     );
   }
   if (dependencyGraph?.maxDepthReached) {

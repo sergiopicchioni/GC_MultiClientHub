@@ -147,6 +147,7 @@ export function createFlowInspectorApp({ container, hostApi, config = {} }) {
       const { dependencyGraph, expandedSubFlows } = await depRepo.resolveDependencyGraph({
         rootFlowMeta: cfgRes.flowMeta,
         rootVersion: cfgRes.resolvedCommitVersion,
+        fallbackRefs: rootFlow.referencedResources,
         includeCommonModules: opts.includeCommonModules,
         includeQueueFlows: opts.includeQueueFlows,
         client: pinnedClient,

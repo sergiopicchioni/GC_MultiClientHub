@@ -367,7 +367,7 @@
 .fi-finding-title { font-size: 14px; font-weight: 700; color: var(--neutral-900); margin: 0 0 3px; }
 .fi-finding-loc { font-size: 12px; color: var(--neutral-500); margin-bottom: 6px; }
 .fi-finding-desc { font-size: 13px; color: var(--neutral-800); margin: 0 0 6px; }
-.fi-finding-rem { font-size: 12.5px; color: var(--neutral-700); background: var(--neutral-50); padding: 7px 10px; border-radius: var(--radius-sm); }
+.fi-finding-rem { font-size: 12.5px; color: var(--neutral-700); background: var(--neutral-50); border: 1px solid var(--neutral-200); padding: 7px 10px; border-radius: var(--radius-sm); }
 
 .fi-subview-toggle {
   display: flex;
@@ -638,7 +638,7 @@
 .fi-modal-search { padding: 10px 18px; border-bottom: 1px solid var(--neutral-200); display: flex; align-items: center; gap: 10px; }
 .fi-modal-body { padding: 14px 18px; overflow: auto; }
 
-/* Dark Theme Support matching Multi-Client Hub */
+/* Dark Theme Support matching Multi-Client Hub (note: style.css inverts --neutral-50..900 in dark mode) */
 html[data-theme="dark"] .fi-flow-card,
 html[data-theme="dark"] .fi-tabs,
 html[data-theme="dark"] .fi-kpi-card,
@@ -649,28 +649,153 @@ html[data-theme="dark"] .fi-structure-tree,
 html[data-theme="dark"] .fi-output-row,
 html[data-theme="dark"] .fi-expr-item {
   background: rgba(15, 23, 42, 0.55);
-  border-color: var(--neutral-700);
+  border-color: var(--neutral-200);
 }
 
-html[data-theme="dark"] .fi-flow-card.is-selected,
-html[data-theme="dark"] .fi-flow-card:hover,
+html[data-theme="dark"] .fi-flow-card:hover {
+  border-color: rgba(96, 165, 250, 0.6);
+  background: rgba(37, 99, 235, 0.2);
+}
+
+html[data-theme="dark"] .fi-flow-card.is-selected {
+  border-color: #60a5fa;
+  background: rgba(37, 99, 235, 0.26);
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.24);
+}
+
 html[data-theme="dark"] .fi-tree-action:hover,
 html[data-theme="dark"] .fi-tree-action.is-selected {
   background: rgba(37, 99, 235, 0.22);
 }
 
+html[data-theme="dark"] .fi-tab-btn.is-active {
+  color: #60a5fa;
+  border-color: var(--neutral-200);
+}
+
+html[data-theme="dark"] .fi-tab-btn:hover {
+  color: #93c5fd;
+}
+
 html[data-theme="dark"] .fi-tree-action,
+html[data-theme="dark"] .fi-tree-summary,
+html[data-theme="dark"] .fi-finding-title,
 html[data-theme="dark"] .fi-finding-desc,
 html[data-theme="dark"] .fi-finding-rem,
 html[data-theme="dark"] .fi-gate-title,
 html[data-theme="dark"] .fi-flow-name,
-html[data-theme="dark"] .fi-sidebar-title {
-  color: var(--neutral-100);
+html[data-theme="dark"] .fi-sidebar-title,
+html[data-theme="dark"] .fi-inspector-head h4,
+html[data-theme="dark"] .fi-dep-drawer-head h4,
+html[data-theme="dark"] .fi-modal-head h3,
+html[data-theme="dark"] .fi-empty-panel h3,
+html[data-theme="dark"] .fi-inline-label,
+html[data-theme="dark"] .fi-toggle-line {
+  color: var(--neutral-900);
 }
 
-html[data-theme="dark"] .fi-gate-pass { background: rgba(16, 185, 129, 0.14); }
-html[data-theme="dark"] .fi-gate-warn { background: rgba(245, 158, 11, 0.14); }
-html[data-theme="dark"] .fi-gate-fail { background: rgba(239, 68, 68, 0.15); }
-html[data-theme="dark"] .fi-alert-warn { background: rgba(245, 158, 11, 0.14); color: #fde68a; }
-html[data-theme="dark"] .fi-alert-danger { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
-html[data-theme="dark"] .fi-alert-info { background: rgba(59, 130, 246, 0.14); color: #bfdbfe; }
+html[data-theme="dark"] .fi-finding-loc,
+html[data-theme="dark"] .fi-gate-banner .fi-muted-xs,
+html[data-theme="dark"] .fi-empty-panel,
+html[data-theme="dark"] .fi-empty-box,
+html[data-theme="dark"] .fi-graph-legend,
+html[data-theme="dark"] .fi-kpi-label,
+html[data-theme="dark"] .fi-prop-grid span,
+html[data-theme="dark"] .fi-inspector-section h5 {
+  color: var(--neutral-600);
+}
+
+html[data-theme="dark"] .fi-alert .fi-muted-xs {
+  color: inherit;
+  opacity: 0.92;
+}
+
+html[data-theme="dark"] .fi-alert code {
+  background: rgba(15, 23, 42, 0.55);
+  color: #f8fafc;
+}
+
+html[data-theme="dark"] .fi-tree-act-type {
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .fi-badge-neutral {
+  background: var(--neutral-100);
+  color: var(--neutral-800);
+  border-color: var(--neutral-300);
+}
+
+html[data-theme="dark"] .fi-badge-blue {
+  background: rgba(37, 99, 235, 0.24);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+html[data-theme="dark"] .fi-badge-warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+html[data-theme="dark"] .fi-badge-teal {
+  background: rgba(20, 184, 166, 0.2);
+  color: #5eead4;
+  border: 1px solid rgba(94, 234, 212, 0.35);
+}
+
+html[data-theme="dark"] .fi-sev-blocker {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+html[data-theme="dark"] .fi-sev-warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+html[data-theme="dark"] .fi-sev-info {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.42);
+}
+
+html[data-theme="dark"] .fi-sev-pass {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.42);
+}
+
+html[data-theme="dark"] .fi-text-danger { color: #fca5a5; }
+html[data-theme="dark"] .fi-text-warn { color: #fde68a; }
+html[data-theme="dark"] .fi-legend-del { color: #fca5a5; }
+
+html[data-theme="dark"] .fi-gate-pass {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+html[data-theme="dark"] .fi-gate-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+html[data-theme="dark"] .fi-gate-fail {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+html[data-theme="dark"] .fi-alert-warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+html[data-theme="dark"] .fi-alert-danger {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+html[data-theme="dark"] .fi-alert-info {
+  background: rgba(59, 130, 246, 0.14);
+  color: #bfdbfe;
+  border-color: rgba(59, 130, 246, 0.4);
+}

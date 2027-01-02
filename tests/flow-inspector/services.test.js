@@ -239,3 +239,73 @@ test('flowRepository aligns configuration with PUBLISHED vs LATEST mode and degr
   assert.deepEqual(ivrRes.byFlowId, {});
 });
 
+test('dependencyRepository falls back across candidate versions on 404 and degrades cleanly to NOT_INDEXED when unindexed', async () => {
+  // Case 1: draft version 10.0 returns 404, published version 9.0 succeeds
+  const hostApiFallback = {
+    getActiveClient: () => ({ key: 'c_fallback', region: 'mypurecloud.ie' }),
+    request: async (_method, reqPath, { query } = {}) => {
+      if (reqPath === '/api/v2/architect/dependencytracking/consumedresources') {
+        if (query.version === '10.0' || query.version === '10') {
+          const err = new Error('Could not find the dependency object with specified ID and version.');
+          err.status = 404;
+          throw err;
+        }
+        if (query.version === '9.0') {
+          return {
+            entities: [
+              { id: 'q-1', name: 'Queue_Fallback', type: 'QUEUE', deleted: false }
+            ]
+          };
+        }
+      }
+      if (reqPath === '/api/v2/routing/queues') return { entities: [] };
+      return { entities: [] };
+    }
+  };
+  const gw1 = createGenesysGateway({ hostApi: hostApiFallback });
+  const depRepo1 = createDependencyRepository(gw1, createFlowRepository(gw1));
+  const res1 = await depRepo1.resolveDependencyGraph({
+    rootFlowMeta: {
+      id: 'flow-draft',
+      name: 'Draft_Flow',
+      type: 'inboundcall',
+      publishedVersion: { id: '9.0', commitVersion: '9.0' },
+      checkedInVersion: { id: '10.0', commitVersion: '10.0' }
+    },
+    rootVersion: '10.0'
+  });
+  assert.equal(res1.dependencyGraph.degradedMode, false);
+  assert.ok(res1.dependencyGraph.versionFallbackNote && res1.dependencyGraph.versionFallbackNote.includes('v9.0'));
+  assert.ok(res1.dependencyGraph.nodes.some((n) => n.id === 'q-1'));
+
+  // Case 2: all versions return 404 (never published / unindexed) -> degradedMode NOT_INDEXED + fallbackRefs parsed
+  const hostApiNotIndexed = {
+    getActiveClient: () => ({ key: 'c_404', region: 'mypurecloud.ie' }),
+    request: async (_method, reqPath) => {
+      if (reqPath === '/api/v2/architect/dependencytracking/consumedresources') {
+        const err = new Error('Could not find the dependency object with specified ID and version.');
+        err.status = 404;
+        throw err;
+      }
+      if (reqPath === '/api/v2/routing/queues') return { entities: [] };
+      return {};
+    }
+  };
+  const gw2 = createGenesysGateway({ hostApi: hostApiNotIndexed });
+  const depRepo2 = createDependencyRepository(gw2, createFlowRepository(gw2));
+  const res2 = await depRepo2.resolveDependencyGraph({
+    rootFlowMeta: {
+      id: 'flow-never-pub',
+      name: 'Never_Published',
+      type: 'inboundcall',
+      publishedVersion: null,
+      checkedInVersion: { id: '1.0', commitVersion: '1.0' }
+    },
+    rootVersion: '1.0',
+    fallbackRefs: [{ type: 'QUEUE', id: 'q-from-json', name: 'Queue_JSON' }]
+  });
+  assert.equal(res2.dependencyGraph.degradedMode, true);
+  assert.equal(res2.dependencyGraph.degradedReason, 'NOT_INDEXED');
+  assert.ok(res2.dependencyGraph.nodes.some((n) => n.id === 'q-from-json' && n.source === 'CONFIG_PARSE'));
+});
+

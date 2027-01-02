@@ -50,6 +50,31 @@ export function makeNodeKey(type, id) {
   return `${normalizeResourceType(type)}:${String(id || '')}`;
 }
 
+export function buildVersionCandidates(preferredVersion, flowMeta = null) {
+  const candidates = [];
+  const push = (v) => {
+    if (v === undefined || v === null) return;
+    const s = String(v).trim();
+    if (!s) return;
+    if (!candidates.includes(s)) candidates.push(s);
+    if (/^\d+\.0$/.test(s)) {
+      const stripped = s.slice(0, -2);
+      if (!candidates.includes(stripped)) candidates.push(stripped);
+    } else if (/^\d+$/.test(s)) {
+      const withZero = `${s}.0`;
+      if (!candidates.includes(withZero)) candidates.push(withZero);
+    }
+  };
+
+  push(preferredVersion);
+  push(flowMeta?.publishedVersion?.commitVersion);
+  push(flowMeta?.publishedVersion?.id);
+  push(flowMeta?.checkedInVersion?.commitVersion);
+  push(flowMeta?.checkedInVersion?.id);
+  if (candidates.length === 0) push('1');
+  return candidates;
+}
+
 export function createDependencyRepository(gateway, flowRepository = null) {
   async function fetchConsumedResources({ id, version, objectType, client, signal, skipCache = false }) {
     const res = await gateway.getAllPages('/api/v2/architect/dependencytracking/consumedresources', {
@@ -65,6 +90,74 @@ export function createDependencyRepository(gateway, flowRepository = null) {
       client
     });
     return res.entities || [];
+  }
+
+  /**
+   * Attempts consumedresources across candidate versions on 404 before declaring NOT_INDEXED.
+   */
+  async function fetchConsumedResourcesResilient({
+    id,
+    preferredVersion,
+    flowMeta = null,
+    objectType,
+    client,
+    signal,
+    skipCache = false
+  }) {
+    let resolvedMeta = flowMeta;
+    let candidates = buildVersionCandidates(preferredVersion, resolvedMeta);
+    let last404Err = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const ver = candidates[i];
+      try {
+        const entities = await fetchConsumedResources({
+          id,
+          version: ver,
+          objectType,
+          client,
+          signal,
+          skipCache
+        });
+        return {
+          status: 'OK',
+          entities,
+          usedVersion: ver,
+          fallbackUsed: i > 0,
+          flowMeta: resolvedMeta
+        };
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        const code = extractStatus(err);
+        if (code === 403 || code === 401) {
+          return { status: 'FORBIDDEN', entities: [], error: err, flowMeta: resolvedMeta };
+        }
+        if (code === 404) {
+          last404Err = err;
+          // If we didn't have flowMeta yet (e.g. child Common Module), fetch it once to discover its real versions
+          if (!resolvedMeta && flowRepository) {
+            try {
+              resolvedMeta = await flowRepository.getFlow(id, { client, signal, skipCache });
+              const extra = buildVersionCandidates(preferredVersion, resolvedMeta);
+              for (const c of extra) {
+                if (!candidates.includes(c)) candidates.push(c);
+              }
+            } catch (metaErr) {
+              if (metaErr && metaErr.name === 'AbortError') throw metaErr;
+            }
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    return {
+      status: 'NOT_FOUND',
+      entities: [],
+      error: last404Err,
+      flowMeta: resolvedMeta
+    };
   }
 
   /**
@@ -116,18 +209,36 @@ export function createDependencyRepository(gateway, flowRepository = null) {
    */
   async function getConsumingResources({ id, objectType, version, client, signal } = {}) {
     if (!id || !objectType) return [];
-    const res = await gateway.getAllPages('/api/v2/architect/dependencytracking/consumingresources', {
-      query: {
-        id,
-        objectType: normalizeResourceType(objectType),
-        ...(version ? { version } : {})
-      },
-      pageSize: 100,
-      maxPages: 10,
-      signal,
-      client
-    });
-    return res.entities || [];
+    try {
+      const res = await gateway.getAllPages('/api/v2/architect/dependencytracking/consumingresources', {
+        query: {
+          id,
+          objectType: normalizeResourceType(objectType),
+          ...(version ? { version } : {})
+        },
+        pageSize: 100,
+        maxPages: 10,
+        signal,
+        client
+      });
+      return res.entities || [];
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      if (version && extractStatus(err) === 404) {
+        const resNoVer = await gateway.getAllPages('/api/v2/architect/dependencytracking/consumingresources', {
+          query: {
+            id,
+            objectType: normalizeResourceType(objectType)
+          },
+          pageSize: 100,
+          maxPages: 10,
+          signal,
+          client
+        });
+        return resNoVer.entities || [];
+      }
+      throw err;
+    }
   }
 
   /**
@@ -137,6 +248,7 @@ export function createDependencyRepository(gateway, flowRepository = null) {
   async function resolveDependencyGraph({
     rootFlowMeta,
     rootVersion,
+    fallbackRefs = [],
     includeCommonModules = true,
     includeQueueFlows = true,
     maxDepth = DEFAULT_MAX_DEPTH,
@@ -153,8 +265,12 @@ export function createDependencyRepository(gateway, flowRepository = null) {
     const cycles = [];
     const expandedSubFlows = new Map(); // flowId -> { meta, configuration, resolvedCommitVersion, objectType, depth }
     const visitedFlowCache = new Set(); // flowKey already expanded
+    const unindexedFlowNotes = [];
 
     let degradedMode = false;
+    let degradedReason = null; // 'FORBIDDEN' | 'NOT_INDEXED' | null
+    let degradedDetail = null;
+    let versionFallbackNote = null;
     let maxDepthReached = false;
 
     const upsertNode = ({ id, name, type, version, deleted = false, updatedStale = false, depth = 1, source = 'API' }) => {
@@ -203,7 +319,38 @@ export function createDependencyRepository(gateway, flowRepository = null) {
       source: 'API'
     });
 
-    async function walkFlow({ flowId, flowName, objectType, version, depth, activePath }) {
+    async function loadSubFlowConfig(flowId, flowMetaHint, objectType, usedVersion, depth) {
+      if (depth <= 0 || !includeCommonModules || !flowRepository || expandedSubFlows.has(flowId)) return;
+      try {
+        const childMeta = flowMetaHint || await flowRepository.getFlow(flowId, { client, signal, skipCache });
+        const targetVersionId =
+          childMeta?.publishedVersion?.commitVersion === usedVersion
+            ? childMeta.publishedVersion.id
+            : childMeta?.checkedInVersion?.commitVersion === usedVersion
+              ? childMeta.checkedInVersion.id
+              : null;
+        const cfgResult = await flowRepository.getFlowConfiguration(flowId, {
+          flowMeta: childMeta,
+          versionId: targetVersionId,
+          versionMode: targetVersionId ? 'PUBLISHED' : 'LATEST',
+          client,
+          signal,
+          skipCache
+        });
+        expandedSubFlows.set(flowId, {
+          flowMeta: cfgResult.flowMeta || childMeta,
+          configuration: cfgResult.configuration,
+          resolvedCommitVersion: cfgResult.resolvedCommitVersion || usedVersion,
+          objectType,
+          depth
+        });
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        // Non-fatal: deleted/unreadable child flow still stays in graph
+      }
+    }
+
+    async function walkFlow({ flowId, flowName, flowMeta = null, objectType, version, depth, activePath }) {
       if (signal && signal.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
@@ -216,57 +363,46 @@ export function createDependencyRepository(gateway, flowRepository = null) {
         onProgress({ phase: `Dipendenze: ${flowName || flowId}`, completed: visitedFlowCache.size, total: visitedFlowCache.size + 1 });
       }
 
-      let resources = [];
-      try {
-        resources = await fetchConsumedResources({
-          id: flowId,
-          version,
-          objectType,
-          client,
-          signal,
-          skipCache
-        });
-      } catch (err) {
-        if (err && err.name === 'AbortError') throw err;
-        const status = extractStatus(err);
-        if (status === 403 || status === 401) {
-          degradedMode = true;
-          return;
-        }
-        throw err;
+      const resLookup = await fetchConsumedResourcesResilient({
+        id: flowId,
+        preferredVersion: version,
+        flowMeta,
+        objectType,
+        client,
+        signal,
+        skipCache
+      });
+
+      if (resLookup.status === 'FORBIDDEN') {
+        degradedMode = true;
+        degradedReason = degradedReason || 'FORBIDDEN';
+        degradedDetail = degradedDetail || resLookup.error?.message || null;
+        await loadSubFlowConfig(flowId, resLookup.flowMeta, objectType, version, depth);
+        return;
       }
 
-      // Optionally load child flow configuration for deep static analysis
-      if (depth > 0 && includeCommonModules && flowRepository && !expandedSubFlows.has(flowId)) {
-        try {
-          const versionMode = version ? 'EXPLICIT_OR_LATEST' : 'LATEST';
-          const childMeta = await flowRepository.getFlow(flowId, { client, signal, skipCache });
-          const targetVersionId =
-            childMeta?.publishedVersion?.commitVersion === version
-              ? childMeta.publishedVersion.id
-              : childMeta?.checkedInVersion?.commitVersion === version
-                ? childMeta.checkedInVersion.id
-                : null;
-          const cfgResult = await flowRepository.getFlowConfiguration(flowId, {
-            flowMeta: childMeta,
-            versionId: targetVersionId,
-            versionMode: versionMode === 'LATEST' ? 'LATEST' : 'PUBLISHED',
-            client,
-            signal,
-            skipCache
+      if (resLookup.status === 'NOT_FOUND') {
+        if (depth === 0) {
+          degradedMode = true;
+          degradedReason = 'NOT_INDEXED';
+          degradedDetail = resLookup.error?.message || 'Dipendenza non presente nell\'indice per ID/versione specificati.';
+        } else {
+          unindexedFlowNotes.push({
+            flowId,
+            flowName: flowName || flowId,
+            reason: resLookup.error?.message || 'Versione non indicizzata'
           });
-          expandedSubFlows.set(flowId, {
-            flowMeta: cfgResult.flowMeta || childMeta,
-            configuration: cfgResult.configuration,
-            resolvedCommitVersion: cfgResult.resolvedCommitVersion || version,
-            objectType,
-            depth
-          });
-        } catch (err) {
-          if (err && err.name === 'AbortError') throw err;
-          // Non-fatal: deleted/unreadable child flow still stays in graph
         }
+        await loadSubFlowConfig(flowId, resLookup.flowMeta, objectType, version, depth);
+        return;
       }
+
+      if (depth === 0 && resLookup.fallbackUsed && resLookup.usedVersion !== version) {
+        versionFallbackNote = `Dependency Tracking interrogato su versione v${resLookup.usedVersion} (v${version || '?'} non ancora indicizzata).`;
+      }
+
+      const resources = resLookup.entities || [];
+      await loadSubFlowConfig(flowId, resLookup.flowMeta, objectType, resLookup.usedVersion || version, depth);
 
       const childExpandTasks = [];
       for (const res of resources) {
@@ -322,11 +458,39 @@ export function createDependencyRepository(gateway, flowRepository = null) {
     await walkFlow({
       flowId: rootFlowMeta.id,
       flowName: rootFlowMeta.name,
+      flowMeta: rootFlowMeta,
       objectType: rootType,
-      version: rootVersion || '1',
+      version: rootVersion || rootFlowMeta?.publishedVersion?.commitVersion || '1',
       depth: 0,
       activePath: [rootKey]
     });
+
+    // If root dependency tracking was unavailable (403 or 404 NOT_INDEXED), still expand Common Modules / Queues parsed from config
+    if (degradedMode && Array.isArray(fallbackRefs) && fallbackRefs.length > 0 && flowRepository) {
+      const refTasks = [];
+      for (const ref of fallbackRefs) {
+        if (!ref?.id) continue;
+        const rType = normalizeResourceType(ref.type);
+        const rKey = makeNodeKey(rType, ref.id);
+        upsertNode({
+          id: ref.id,
+          name: ref.name || ref.id,
+          type: rType,
+          version: null,
+          deleted: false,
+          updatedStale: false,
+          depth: 1,
+          source: 'CONFIG_PARSE'
+        });
+        addEdge(rootKey, rKey, 'CONSUMES');
+        if (rType === 'COMMONMODULEFLOW' && includeCommonModules && !expandedSubFlows.has(ref.id)) {
+          refTasks.push(loadSubFlowConfig(ref.id, null, 'COMMONMODULEFLOW', null, 1));
+        }
+      }
+      if (refTasks.length > 0) {
+        await Promise.all(refTasks);
+      }
+    }
 
     // Resolve queue -> queueFlow (In-Queue Call Flow) if enabled
     if (includeQueueFlows && flowRepository) {
@@ -361,6 +525,7 @@ export function createDependencyRepository(gateway, flowRepository = null) {
                 await walkFlow({
                   flowId: inQueueFlow.id,
                   flowName: iqMeta?.name || inQueueFlow.name,
+                  flowMeta: iqMeta,
                   objectType: 'INQUEUECALLFLOW',
                   version: iqVer,
                   depth: qNode.depth + 1,
@@ -400,6 +565,10 @@ export function createDependencyRepository(gateway, flowRepository = null) {
       dependencyGraph: {
         rootFlowId: rootFlowMeta.id,
         degradedMode,
+        degradedReason,
+        degradedDetail,
+        versionFallbackNote,
+        unindexedFlowNotes,
         maxDepthReached,
         nodes: Array.from(nodesMap.values()),
         edges: Array.from(edgesMap.values()),

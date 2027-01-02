@@ -85,7 +85,7 @@ export function renderDependencyGraphView(state) {
     if (!pos) return '';
     const st = getResourceStyle(n.type);
     const isSelected = n.key === selectedKey;
-    const stroke = n.deleted ? '#dc2626' : n.updatedStale ? '#f59e0b' : (isSelected ? '#111827' : st.stroke);
+    const stroke = n.deleted ? '#ef4444' : n.updatedStale ? '#f59e0b' : (isSelected ? '#38bdf8' : st.stroke);
     const dash = n.deleted ? 'stroke-dasharray="5 3"' : '';
     const titleShort = (n.name || n.id).length > 26 ? `${(n.name || n.id).slice(0, 24)}…` : (n.name || n.id);
     const subLabel = `${st.tag}${n.deleted ? ' · ELIMINATA' : n.updatedStale ? ' · AGGIORNATA' : ''}`;
