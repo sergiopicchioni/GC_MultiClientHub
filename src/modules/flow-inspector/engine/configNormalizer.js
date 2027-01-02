@@ -17,12 +17,16 @@ const ACTION_TYPE_ALIASES = {
   CallCommonModuleAction: 'CallCommonModule',
   CallCommonModule: 'CallCommonModule',
   TransferToAcdAction: 'TransferToAcd',
+  TransferPureMatchAction: 'TransferToAcd',
   TransferToAcd: 'TransferToAcd',
   TransferToNumberAction: 'TransferToNumber',
+  TransferExternalAction: 'TransferToNumber',
   TransferToNumber: 'TransferToNumber',
   TransferToUserAction: 'TransferToUser',
   TransferToUser: 'TransferToUser',
   TransferToFlowAction: 'TransferToFlow',
+  TransferFlowAction: 'TransferToFlow',
+  TransferFlowSecureAction: 'TransferToFlow',
   TransferToFlow: 'TransferToFlow',
   TransferToGroupAction: 'TransferToGroup',
   TransferToVoicemailAction: 'TransferToVoicemail',
@@ -38,7 +42,9 @@ const ACTION_TYPE_ALIASES = {
   SetVariableAction: 'UpdateData',
   UpdateData: 'UpdateData',
   SetParticipantDataAction: 'SetParticipantData',
+  SetAttributesAction: 'SetParticipantData',
   GetParticipantDataAction: 'GetParticipantData',
+  GetAttributesAction: 'GetParticipantData',
   TransferTaskAction: 'JumpToTask',
   JumpToTaskAction: 'JumpToTask',
   JumpToTask: 'JumpToTask',
@@ -46,7 +52,9 @@ const ACTION_TYPE_ALIASES = {
   CallTask: 'CallTask',
   TaskAction: 'JumpToTask',
   JumpToMenuAction: 'JumpToMenu',
+  TransferMenuAction: 'JumpToMenu',
   JumpToMenu: 'JumpToMenu',
+  PreviousMenuAction: 'PreviousMenu',
   ChangeStateAction: 'ChangeState',
   ChangeState: 'ChangeState',
   MenuAction: 'Menu',
@@ -75,18 +83,28 @@ const ACTION_TYPE_ALIASES = {
   SendAutoReplyAction: 'SendAutoReply',
   CreateCallbackAction: 'CreateCallback',
   SetScreenPopAction: 'SetScreenPop',
+  ScreenPopAction: 'SetScreenPop',
   HoldMusicAction: 'HoldMusic',
   FlushAudioAction: 'FlushAudio',
   ExitBotFlowAction: 'ExitBotFlow',
   SetLanguageAction: 'SetLanguage',
+  SetLocaleAction: 'SetLocale',
+  SetPostFlowAction: 'SetPostFlow',
+  SecureAction: 'SecureFlow',
+  ParticipantRecordAction: 'ParticipantRecord',
+  AddFlowMilestoneAction: 'AddFlowMilestone',
+  CallBotFlowAction: 'CallBotFlow',
+  EvaluateScheduleAction: 'EvaluateSchedule',
+  EvaluateScheduleGroupAction: 'EvaluateScheduleGroup',
+  CheckEmergencyGroupAction: 'CheckEmergencyGroup',
   SetFlowOutcomeAction: 'SetFlowOutcome',
   InitializeFlowOutcomeAction: 'InitializeFlowOutcome',
   FindQueueAction: 'FindQueue',
+  FindQueueByIdAction: 'FindQueueById',
+  FindUserPromptAction: 'FindUserPrompt',
   FindUserAction: 'FindUser',
   FindSkillAction: 'FindSkill',
-  FindGroupAction: 'FindGroup',
-  EvaluateScheduleGroupAction: 'EvaluateScheduleGroup',
-  CheckEmergencyGroupAction: 'CheckEmergencyGroup'
+  FindGroupAction: 'FindGroup'
 };
 
 const TERMINAL_ACTION_TYPES = new Set([
@@ -95,6 +113,7 @@ const TERMINAL_ACTION_TYPES = new Set([
   'EndFlow',
   'JumpToTask',
   'JumpToMenu',
+  'PreviousMenu',
   'ChangeState',
   'TransferToFlow',
   'TransferToVoicemail'
@@ -170,6 +189,16 @@ function extractExpressionsAndResources(value, pathPrefix = '', out = null, visi
 
   // Skip purely visual Architect UI coordinates/metadata
   if (pathPrefix.endsWith('uiMetaData')) return acc;
+
+  // Architect output/write-slot variable picker (mode: 2 with config.ref.text)
+  if (
+    value.uiMetaData?.mode === 2 &&
+    typeof value.config?.ref?.text === 'string' &&
+    /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(value.config.ref.text.trim())
+  ) {
+    acc.writeVars.add(value.config.ref.text.trim());
+    return acc;
+  }
 
   // Prompt reference object observed in Architect latestconfiguration: { type: 'pmt', id/val, name/text }
   if (value.type === 'pmt') {
@@ -259,6 +288,32 @@ function extractExpressionsAndResources(value, pathPrefix = '', out = null, visi
     }
   }
 
+  // Architect variable assignment / attribute blocks in latestconfiguration
+  if (Array.isArray(value.variables)) {
+    const rawActionType = value.__type || '';
+    for (const entry of value.variables) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (rawActionType === 'UpdateVariableAction' || rawActionType === 'UpdateDataAction') {
+        const targetText = entry.variable?.text || entry.variable?.name || (typeof entry.variable === 'string' ? entry.variable : null);
+        if (targetText && /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(targetText.trim())) {
+          acc.writeVars.add(targetText.trim());
+        }
+        if (entry.expression !== undefined) {
+          extractExpressionsAndResources(entry.expression, `${pathPrefix}.variables.expression`, acc, visited);
+        }
+      } else if (rawActionType === 'GetAttributesAction' || rawActionType === 'GetParticipantDataAction') {
+        const targetText = entry.value?.text || entry.value?.name || entry.targetVariable;
+        if (targetText && /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(targetText.trim())) {
+          acc.writeVars.add(targetText.trim());
+        }
+      } else if (rawActionType === 'SetAttributesAction' || rawActionType === 'SetParticipantDataAction') {
+        if (entry.expression !== undefined) {
+          extractExpressionsAndResources(entry.expression, `${pathPrefix}.variables.expression`, acc, visited);
+        }
+      }
+    }
+  }
+
   if (typeof value.variableName === 'string' && value.variableName.trim()) {
     acc.writeVars.add(value.variableName.trim());
   }
@@ -271,21 +326,56 @@ function extractExpressionsAndResources(value, pathPrefix = '', out = null, visi
   if (value.indexVariable?.name || value.indexVariable?.text) {
     acc.writeVars.add(String(value.indexVariable.name || value.indexVariable.text).trim());
   }
+  if (value.currentIndex?.text && /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(value.currentIndex.text.trim())) {
+    acc.writeVars.add(value.currentIndex.text.trim());
+  }
+  if (value.findResult?.text && /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(value.findResult.text.trim())) {
+    acc.writeVars.add(value.findResult.text.trim());
+  }
 
-  // Output bindings for DataAction / DataTableLookup / CommonModule / CollectInput
-  for (const bindingKey of ['outputs', 'outputVariables', 'outputData', 'outputBindings', 'variableBindings', 'resultVariable', 'digitVariable', 'inputData']) {
+  // Direct Architect ID/Name resource fields observed in real latestconfiguration payloads
+  if (typeof value.actionId === 'string' && value.actionId && value.__type === 'DataAction') {
+    acc.resources.push({ type: 'DATAACTION', id: value.actionId, name: value.actionName || value.actionId });
+  }
+  if (typeof value.datatableId === 'string' && value.datatableId) {
+    acc.resources.push({ type: 'DATATABLE', id: value.datatableId, name: value.datatableName || value.datatableId });
+  }
+  if (typeof value.flowId === 'string' && value.flowId) {
+    const fType = value.__type === 'CallCommonModuleAction'
+      ? 'COMMONMODULEFLOW'
+      : value.__type === 'CallBotFlowAction'
+        ? 'BOTFLOW'
+        : 'INBOUNDCALLFLOW';
+    acc.resources.push({ type: fType, id: value.flowId, name: value.flowName || value.flowId });
+  }
+  if (typeof value.inQueueFlowId === 'string' && value.inQueueFlowId) {
+    acc.resources.push({ type: 'INQUEUECALLFLOW', id: value.inQueueFlowId, name: value.inQueueFlowName || value.inQueueFlowId });
+  }
+  if (Array.isArray(value.queues)) {
+    for (const qExpr of value.queues) {
+      const lit = qExpr?.config?.lit;
+      if (lit?.val && UUID_RE.test(lit.val)) {
+        acc.resources.push({ type: 'QUEUE', id: lit.val, name: lit.text || lit.val });
+      }
+    }
+  }
+
+  // Output bindings for DataAction / DataTableLookup / CommonModule / CollectInput / ErrorBindings
+  for (const bindingKey of ['outputs', 'outputVariables', 'outputData', 'outputBindings', 'errorBindings', 'variableBindings', 'resultVariable', 'digitVariable', 'resultData', 'inputData']) {
     const bindings = value[bindingKey];
     if (!bindings) continue;
-    if (bindingKey === 'resultVariable' || bindingKey === 'digitVariable') {
+    if (bindingKey === 'resultVariable' || bindingKey === 'digitVariable' || bindingKey === 'resultData') {
       const vName = typeof bindings === 'string' ? bindings : (bindings.name || bindings.text);
-      if (vName) acc.writeVars.add(String(vName).trim());
+      if (vName && /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(String(vName).trim())) {
+        acc.writeVars.add(String(vName).trim());
+      }
     } else if (bindingKey !== 'inputData') {
       collectWriteTargets(bindings, acc.writeVars);
     }
   }
 
   for (const [k, v] of Object.entries(value)) {
-    if (k === 'uiMetaData' || k === 'statements') continue;
+    if (k === 'uiMetaData' || k === 'statements' || k === 'variables') continue;
     extractExpressionsAndResources(v, pathPrefix ? `${pathPrefix}.${k}` : k, acc, visited);
   }
 
@@ -414,6 +504,11 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
     if (!name || typeof name !== 'string') return;
     const trimmed = name.trim();
     const scope = trimmed.includes('.') ? trimmed.split('.')[0] : scopeDefault;
+    const hasInitialValue = Boolean(
+      vObj.initialValue &&
+      !vObj.initialValue.config?.emp &&
+      (String(vObj.initialValue.text || '').trim() !== '' || vObj.initialValue.config?.lit || vObj.initialValue.config?.pmt)
+    );
     if (!varMap.has(trimmed)) {
       varMap.set(trimmed, {
         name: trimmed,
@@ -421,11 +516,17 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
         dataType: vObj.type || vObj.dataType || 'unknown',
         isInput: Boolean(vObj.isInput || vObj.input || vObj.isInputToFlow || vObj.parameterType === 'INPUT'),
         isOutput: Boolean(vObj.isOutput || vObj.output || vObj.isOutputFromFlow || vObj.parameterType === 'OUTPUT'),
+        hasInitialValue,
         reads: 0,
-        writes: 0
+        writes: hasInitialValue ? 1 : 0
       });
-    } else if (vObj.isInput || vObj.input || vObj.isInputToFlow) {
-      varMap.get(trimmed).isInput = true;
+    } else {
+      const existing = varMap.get(trimmed);
+      if (vObj.isInput || vObj.input || vObj.isInputToFlow) existing.isInput = true;
+      if (hasInitialValue && !existing.hasInitialValue) {
+        existing.hasInitialValue = true;
+        existing.writes++;
+      }
     }
   };
 
@@ -486,9 +587,9 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
           label: String(rawLabel),
           outputId: p.outputId ? String(p.outputId) : null,
           nextNodeId: nextNodeId ? String(nextNodeId) : null,
-          targetContainerId: p.targetSequenceId || p.targetTaskId || null,
+          targetContainerId: p.targetSequenceId || p.targetTaskId || p.taskReference || p.menuReference || null,
           isDisabled: pathDisabled,
-          isEmpty: !nextNodeId && inlineCount === 0 && !p.targetSequenceId && !p.targetTaskId
+          isEmpty: !nextNodeId && inlineCount === 0 && !p.targetSequenceId && !p.targetTaskId && !p.taskReference && !p.menuReference
         });
 
         // Recursively normalize inline actions inside a path if present
@@ -502,6 +603,20 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
           });
         }
       }
+    } else if (rawAct.path && typeof rawAct.path === 'object') {
+      // LoopAction uses singular .path
+      const p = rawAct.path;
+      const rawLabel = p.label || p.name || p.outputId || 'loop';
+      const nextNodeId = p.nextActionId || p.nextAction || null;
+      outputs.push({
+        branch: normalizeBranchName(rawLabel, p.outputId),
+        label: String(rawLabel),
+        outputId: p.outputId ? String(p.outputId) : null,
+        nextNodeId: nextNodeId ? String(nextNodeId) : null,
+        targetContainerId: p.taskReference || p.menuReference || null,
+        isDisabled: Boolean(p.disabled === true || p.enabled === false),
+        isEmpty: !nextNodeId
+      });
     } else if (Array.isArray(rawAct.outputs) && rawAct.outputs.length > 0) {
       for (const o of rawAct.outputs) {
         if (!o || typeof o !== 'object') continue;
@@ -520,8 +635,11 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
       }
     }
 
-    // Handle target jumps on JumpToTask / JumpToMenu / ChangeState / CallTask
+    // Handle target jumps on JumpToTask / JumpToMenu / ChangeState / CallTask (Architect uses taskReference/menuReference)
     const targetRef =
+      rawAct.taskReference ||
+      rawAct.menuReference ||
+      rawAct.stateReference ||
       rawAct.targetTaskId ||
       rawAct.targetSequenceId ||
       rawAct.targetMenuId ||
@@ -606,6 +724,9 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
     if (Array.isArray(rawC.variableList)) {
       rawC.variableList.forEach((v) => registerVar(v, kind === 'STATE' ? 'State' : 'Task'));
     }
+    if (Array.isArray(rawC.variables)) {
+      rawC.variables.forEach((v) => registerVar(v, kind === 'STATE' ? 'State' : 'Task'));
+    }
 
     const actionIds = [];
     const actionList = Array.isArray(rawC.actionList)
@@ -613,16 +734,18 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
       : Array.isArray(rawC.actions)
         ? rawC.actions
         : [];
+    const hasExplicitWiring = Boolean(rawC.startAction);
 
     for (let aIdx = 0; aIdx < actionList.length; aIdx++) {
       const act = actionList[aIdx];
-      const nextActId = actionList[aIdx + 1]?.id ? String(actionList[aIdx + 1].id) : null;
+      const nextActId = !hasExplicitWiring && actionList[aIdx + 1]?.id ? String(actionList[aIdx + 1].id) : null;
       const n = processAction(act, containerId, nextActId, null);
       if (n) actionIds.push(n.id);
     }
 
     // Extract Menu choices (menuChoiceList / choices / defaultMenuChoice)
     const menuJumps = [];
+    const menuEntryActionIds = [];
     const menuChoices = Array.isArray(rawC.menuChoiceList)
       ? rawC.menuChoiceList
       : Array.isArray(rawC.choices)
@@ -636,9 +759,9 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
       const choiceName = choice.name || choice.label || (digit !== '' ? `Option ${digit}` : 'Choice');
       const choiceMeta = { digit: String(digit), name: String(choiceName) };
 
-      if (choice.targetSequenceId || choice.targetTaskId || choice.targetMenuId || choice.targetStateId) {
+      if (choice.targetSequenceId || choice.targetTaskId || choice.targetMenuId || choice.targetStateId || choice.taskReference || choice.menuReference) {
         menuJumps.push({
-          targetContainerId: String(choice.targetSequenceId || choice.targetTaskId || choice.targetMenuId || choice.targetStateId),
+          targetContainerId: String(choice.targetSequenceId || choice.targetTaskId || choice.targetMenuId || choice.targetStateId || choice.taskReference || choice.menuReference),
           label: choiceMeta.name,
           digit: choiceMeta.digit,
           isDisabled: choiceDisabled
@@ -648,6 +771,7 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
         const n = processAction(choice.action, containerId, null, choiceMeta, choiceDisabled);
         if (n) {
           actionIds.push(n.id);
+          if (!choiceDisabled && !n.isDisabled) menuEntryActionIds.push(n.id);
           if (n.targetContainerId) {
             menuJumps.push({
               targetContainerId: n.targetContainerId,
@@ -664,6 +788,7 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
           const n = processAction(cAct, containerId, nextId, choiceMeta, choiceDisabled);
           if (n) {
             actionIds.push(n.id);
+            if (idx === 0 && !choiceDisabled && !n.isDisabled) menuEntryActionIds.push(n.id);
             if (n.targetContainerId) {
               menuJumps.push({
                 targetContainerId: n.targetContainerId,
@@ -684,6 +809,7 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
         const n = processAction(def.action, containerId, null, { digit: 'default', name: 'Default' }, defDisabled);
         if (n) {
           actionIds.push(n.id);
+          if (!defDisabled && !n.isDisabled) menuEntryActionIds.push(n.id);
           if (n.targetContainerId) {
             menuJumps.push({
               targetContainerId: n.targetContainerId,
@@ -709,6 +835,8 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
       name: containerName,
       kind,
       trackingId,
+      startActionId: rawC.startAction ? String(rawC.startAction) : null,
+      menuEntryActionIds,
       isStartup: Boolean(rawC.isStartup || rawC.startUp || rawC.initialState || rawC.isInitial),
       isReusable: Boolean(rawC.reusable ?? (kind === 'TASK')),
       isDisabled: Boolean(rawC.disabled === true || rawC.enabled === false),
@@ -760,13 +888,13 @@ export function normalizeFlowConfig(rawConfig, flowMeta = {}, extra = {}) {
     }
   }
 
-  // Flow-level Event Handling (global runtime error handler)
+  // Flow-level Event / Error Handling (Architect uses errorHandling.taskReference)
   let eventHandling = null;
-  const rawEventHandling = rawConfig.eventHandling || rawConfig.settings?.eventHandling || rawConfig.defaultEventHandling;
+  const rawEventHandling = rawConfig.errorHandling || rawConfig.eventHandling || rawConfig.settings?.eventHandling || rawConfig.defaultEventHandling;
   if (rawEventHandling && typeof rawEventHandling === 'object') {
     eventHandling = {
-      actionType: normalizeActionType(rawEventHandling.__type || rawEventHandling.actionType || rawEventHandling.type),
-      targetContainerId: rawEventHandling.targetSequenceId || rawEventHandling.targetTaskId || rawEventHandling.targetMenuId || null,
+      actionType: normalizeActionType(rawEventHandling.__type || rawEventHandling.actionType || rawEventHandling.type || (rawEventHandling.taskReference ? 'JumpToTask' : '')),
+      targetContainerId: rawEventHandling.taskReference || rawEventHandling.menuReference || rawEventHandling.targetSequenceId || rawEventHandling.targetTaskId || rawEventHandling.targetMenuId || null,
       raw: rawEventHandling
     };
   }

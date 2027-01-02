@@ -39,7 +39,12 @@ export const actionMissingErrorPathRule = {
           continue;
         }
 
-        const missingOrDisabled = matchingOutputs.filter((o) => o.isEmpty || o.isDisabled);
+        const missingOrDisabled = matchingOutputs.filter((o) => {
+          if (!(o.isEmpty || o.isDisabled)) return false;
+          // In Architect, TransferToAcd with an explicit nextAction falls through cleanly to the next action on failure
+          if (node.actionType === 'TransferToAcd' && !o.isDisabled && node.fallThroughNodeId) return false;
+          return true;
+        });
         if (missingOrDisabled.length > 0) {
           const branchList = missingOrDisabled
             .map((o) => `${o.label || o.branch}${o.isDisabled ? ' (disabilitato)' : ' (vuoto)'}`)

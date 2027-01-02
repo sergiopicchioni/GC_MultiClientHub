@@ -136,3 +136,107 @@ test('FLOW_DRAFT_OR_LOCKED compares commitVersion numerically (10.0 == 10.0, 10.
   });
   assert.equal(findings.some((f) => f.ruleId === 'FLOW_DRAFT_OR_LOCKED'), false);
 });
+
+test('configNormalizer and cfgBuilder handle real Genesys Cloud Architect latestconfiguration structures accurately', () => {
+  const realShapeConfig = {
+    initialSequence: 'task-main',
+    errorHandling: { taskReference: 'task-err', taskReferenceName: 'Error Handling' },
+    variables: [
+      { name: 'Flow.InitializedPrompt', __type: 'StringVariable', initialValue: { config: { lit: { text: 'Hello' } }, text: 'Hello' } },
+      { name: 'Flow.DigitOut', __type: 'StringVariable', initialValue: { config: { emp: { text: '' } }, text: '' } },
+      { name: 'Flow.AttrTarget', __type: 'StringVariable', initialValue: { config: { emp: { text: '' } }, text: '' } }
+    ],
+    flowSequenceItemList: [
+      {
+        id: 'task-main',
+        __type: 'Task',
+        name: 'Main',
+        startAction: 'act-collect',
+        actionList: [
+          {
+            id: 'act-jump-menu',
+            __type: 'TransferMenuAction',
+            name: 'Go to Menu',
+            menuReference: 'menu-sub'
+          },
+          {
+            id: 'act-collect',
+            __type: 'CollectInputAction',
+            name: 'Collect',
+            nextAction: 'act-get-attr',
+            resultData: { text: 'Flow.DigitOut' },
+            paths: [
+              { outputId: '__SUCCESS__', label: 'Success', nextActionId: 'act-get-attr' },
+              { outputId: '__FAILURE__', label: 'Failure', nextActionId: 'act-jump-menu' }
+            ]
+          },
+          {
+            id: 'act-get-attr',
+            __type: 'GetAttributesAction',
+            name: 'GetAttr',
+            nextAction: 'act-set-attr',
+            variables: [{ variable: { text: 'ATTR_NAME' }, value: { text: 'Flow.AttrTarget' } }]
+          },
+          {
+            id: 'act-set-attr',
+            __type: 'SetAttributesAction',
+            name: 'SetAttr',
+            nextAction: 'act-acd',
+            variables: [
+              { variable: { text: 'OUT_1' }, expression: { text: 'Flow.DigitOut' } },
+              { variable: { text: 'OUT_2' }, expression: { text: 'Flow.AttrTarget' } },
+              { variable: { text: 'OUT_3' }, expression: { text: 'Flow.InitializedPrompt' } }
+            ]
+          },
+          {
+            id: 'act-acd',
+            __type: 'TransferPureMatchAction',
+            name: 'ACD Transfer',
+            inQueueFlowId: 'iq-1',
+            inQueueFlowName: 'IQ_Main',
+            queues: [{ config: { lit: { val: '11111111-1111-4111-8111-111111111111', text: 'Q_Sales' } } }],
+            paths: [{ outputId: '__FAILURE__', label: 'Failure' }]
+          }
+        ]
+      },
+      {
+        id: 'menu-sub',
+        __type: 'Menu',
+        name: 'SubMenu',
+        menuChoiceList: [
+          { digit: 1, name: 'Opt 1', action: { id: 'mc-1', __type: 'TaskAction', taskReference: 'task-leaf' } }
+        ]
+      },
+      {
+        id: 'task-leaf',
+        __type: 'Task',
+        name: 'Leaf',
+        startAction: 'act-leaf-disc',
+        actionList: [{ id: 'act-leaf-disc', __type: 'DisconnectAction', name: 'Disc' }]
+      },
+      {
+        id: 'task-err',
+        __type: 'Task',
+        name: 'Error Handling',
+        startAction: 'act-err-disc',
+        actionList: [{ id: 'act-err-disc', __type: 'DisconnectAction', name: 'ErrDisc' }]
+      }
+    ]
+  };
+
+  const norm = normalizeFlowConfig(realShapeConfig, { id: 'real-1', name: 'RealShape', type: 'inboundcall', publishedVersion: { id: '1.0', commitVersion: '1.0' }, checkedInVersion: { id: '1.0', commitVersion: '1.0' } });
+  const cfg = buildControlFlowGraph(norm);
+  assert.equal(norm.parseWarnings.length, 0);
+  assert.equal(cfg.reachableContainerIds.size, 4, 'Main, SubMenu, Leaf, and Error Handling must all be reachable');
+  assert.ok(norm.referencedResources.some((r) => r.type === 'INQUEUECALLFLOW' && r.id === 'iq-1'));
+  assert.ok(norm.referencedResources.some((r) => r.type === 'QUEUE' && r.id === '11111111-1111-4111-8111-111111111111'));
+
+  const { findings } = runRules({
+    rootFlow: norm,
+    rootFlowMeta: { id: 'real-1', name: 'RealShape', type: 'inboundcall', publishedVersion: { id: '1.0', commitVersion: '1.0' }, checkedInVersion: { id: '1.0', commitVersion: '1.0' } },
+    rootCfg: cfg,
+    mergedGraph: { rootFlowId: 'real-1', nodes: [], edges: [], cycles: [] }
+  });
+  assert.equal(findings.some((f) => f.ruleId === 'VAR_UNUSED_OR_READ_ONLY'), false, 'DigitOut, AttrTarget, and InitializedPrompt must all count as written+read');
+  assert.equal(findings.some((f) => f.ruleId === 'ACTION_MISSING_ERROR_PATH' && f.location.nodeId === 'act-acd'), true);
+});

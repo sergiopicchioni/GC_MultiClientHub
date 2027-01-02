@@ -1,4 +1,5 @@
 const BUILTIN_SCOPES = new Set(['Call', 'System', 'Session', 'Message', 'Email', 'Chat']);
+const BUILTIN_ERROR_VAR_RE = /\.(errorType|errorMessage|errorCode|errorStatus)$/i;
 
 export const variableIntegrityRule = {
   id: 'VAR_UNUSED_OR_READ_ONLY',
@@ -11,6 +12,7 @@ export const variableIntegrityRule = {
       for (const v of flow.variables || []) {
         if (!v || !v.name) continue;
         if (BUILTIN_SCOPES.has(v.scope)) continue;
+        if (BUILTIN_ERROR_VAR_RE.test(v.name)) continue;
 
         if (v.reads > 0 && v.writes === 0 && !v.isInput) {
           findings.push({
@@ -28,7 +30,7 @@ export const variableIntegrityRule = {
               trackingId: null
             }
           });
-        } else if (v.writes > 0 && v.reads === 0 && !v.isOutput) {
+        } else if (v.writes > 0 && v.reads === 0 && !v.isOutput && !v.hasInitialValue) {
           findings.push({
             ruleId: 'VAR_UNUSED_OR_READ_ONLY',
             category: 'VARIABLES',

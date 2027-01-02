@@ -26,8 +26,8 @@ export function buildControlFlowGraph(normalizedFlow) {
       }
     }
 
-    // Wire container entry to its first action if present
-    const firstActionId = c.actionIds?.[0];
+    // Wire container entry via startActionId (real Architect JSON) or first action fallback
+    const firstActionId = c.startActionId || c.actionIds?.[0];
     if (firstActionId && nodeById.has(firstActionId) && !nodeById.get(firstActionId).isDisabled) {
       for (const nId of c.actionIds) {
         const node = nodeById.get(nId);
@@ -37,8 +37,9 @@ export function buildControlFlowGraph(normalizedFlow) {
         if (node.targetContainerId && containerById.has(node.targetContainerId)) {
           cEdges.add(node.targetContainerId);
           const targetC = containerById.get(node.targetContainerId);
-          if (targetC?.actionIds?.[0]) {
-            nEdges.add(targetC.actionIds[0]);
+          const targetEntry = targetC?.startActionId || targetC?.actionIds?.[0];
+          if (targetEntry) {
+            nEdges.add(targetEntry);
           }
         }
 
@@ -79,8 +80,13 @@ export function buildControlFlowGraph(normalizedFlow) {
       reachableContainerIds.add(currId);
 
       const container = containerById.get(currId);
-      if (container && container.actionIds?.length > 0) {
-        const nQueue = [container.actionIds[0]];
+      const entryActionIds = [];
+      if (container?.startActionId) entryActionIds.push(container.startActionId);
+      else if (container?.menuEntryActionIds?.length > 0) entryActionIds.push(...container.menuEntryActionIds);
+      else if (container?.actionIds?.[0]) entryActionIds.push(container.actionIds[0]);
+
+      if (container && entryActionIds.length > 0) {
+        const nQueue = [...entryActionIds];
         while (nQueue.length > 0) {
           const nid = nQueue.shift();
           if (reachableNodeIds.has(nid)) continue;
