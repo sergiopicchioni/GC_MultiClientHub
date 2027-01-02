@@ -1,0 +1,50 @@
+{
+  "flowMeta": {
+    "id": "cm-auth-uuid",
+    "name": "CM_VerifyPin",
+    "type": "commonmodule",
+    "division": { "id": "div-home", "name": "Home" },
+    "publishedVersion": { "id": "3.0", "commitVersion": "3.0" },
+    "checkedInVersion": { "id": "3.0", "commitVersion": "3.0" }
+  },
+  "configuration": {
+    "id": "cm-auth-uuid",
+    "name": "CM_VerifyPin",
+    "type": "COMMONMODULE",
+    "variableList": [
+      { "name": "Flow.CustomerIdInput", "type": "string", "isInput": true },
+      { "name": "Flow.PinStatusOutput", "type": "string", "isOutput": true }
+    ],
+    "flowSequenceItemList": [
+      {
+        "id": "cm-auth-task",
+        "__type": "Task",
+        "name": "VerifyPinMain",
+        "isStartup": true,
+        "actionList": [
+          {
+            "id": "cm-act-1",
+            "__type": "DecisionAction",
+            "name": "Has Customer ID",
+            "expression": { "text": "IsSet(Flow.CustomerIdInput)" },
+            "paths": [
+              { "outputId": "__YES__", "name": "Yes", "nextActionId": "cm-act-2" },
+              { "outputId": "__NO__", "name": "No", "nextActionId": "cm-act-end" }
+            ]
+          },
+          {
+            "id": "cm-act-2",
+            "__type": "CallCommonModuleAction",
+            "name": "Call Cycle B",
+            "commonModule": { "id": "cm-cycle-b-uuid", "name": "CM_CycleB" }
+          },
+          {
+            "id": "cm-act-end",
+            "__type": "EndTaskAction",
+            "name": "Authenticated"
+          }
+        ]
+      }
+    ]
+  }
+}

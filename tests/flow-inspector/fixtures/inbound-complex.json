@@ -1,0 +1,203 @@
+{
+  "flowMeta": {
+    "id": "flow-inbound-main-uuid",
+    "name": "Inbound_Main_IT",
+    "type": "inboundcall",
+    "division": { "id": "div-home", "name": "Home" },
+    "publishedVersion": { "id": "9.0", "commitVersion": "9.0" },
+    "checkedInVersion": { "id": "10.0", "commitVersion": "10.0" },
+    "lockedUser": { "id": "user-1", "name": "Mario Rossi" }
+  },
+  "configuration": {
+    "id": "flow-inbound-main-uuid",
+    "name": "Inbound_Main_IT",
+    "initialSequence": "menu-main",
+    "variableList": [
+      { "name": "Flow.CustomerTier", "type": "string" },
+      { "name": "Flow.UnassignedVar", "type": "string" },
+      { "name": "Flow.NeverReadVar", "type": "string" }
+    ],
+    "flowSequenceItemList": [
+      {
+        "id": "menu-main",
+        "__type": "Menu",
+        "name": "Main Menu",
+        "trackingId": "1",
+        "prompt": { "type": "pmt", "val": "prompt-welcome-uuid", "text": "Prompt.Welcome" },
+        "menuChoiceList": [
+          {
+            "digit": "1",
+            "name": "Assistenza",
+            "action": {
+              "id": "act-jump-auth",
+              "__type": "TransferTaskAction",
+              "name": "Vai a Auth",
+              "targetTaskId": "task-auth"
+            }
+          },
+          {
+            "digit": "2",
+            "name": "Menu Disabilitato",
+            "disabled": true,
+            "action": {
+              "id": "act-jump-disabled",
+              "__type": "TransferTaskAction",
+              "name": "Vai a Disabled",
+              "targetTaskId": "task-disabled-only"
+            }
+          },
+          {
+            "digit": "3",
+            "name": "Loop Test",
+            "action": {
+              "id": "act-jump-loop",
+              "__type": "TransferTaskAction",
+              "name": "Vai a LoopA",
+              "targetTaskId": "task-loop-a"
+            }
+          }
+        ]
+      },
+      {
+        "id": "task-auth",
+        "__type": "ReusableTask",
+        "name": "Task_Auth",
+        "trackingId": "2",
+        "actionList": [
+          {
+            "id": "act-play-1",
+            "__type": "PlayAudioAction",
+            "name": "Benvenuto",
+            "trackingId": "10",
+            "audio": {
+              "type": "exp",
+              "text": "Append(ToAudioTTS(\"Tier \"), ToAudioTTS(Flow.UnassignedVar))"
+            }
+          },
+          {
+            "id": "act-data-crm",
+            "__type": "CallDataAction",
+            "name": "GetCustomerCRM",
+            "trackingId": "11",
+            "dataAction": { "id": "da-crm-uuid", "name": "CRM_GetCustomer" },
+            "outputs": [
+              { "name": "tier", "variable": "Flow.CustomerTier" }
+            ],
+            "paths": [
+              { "outputId": "__SUCCESS__", "name": "Success", "nextActionId": "act-dt-vip" },
+              { "outputId": "__FAILURE__", "name": "Failure", "nextActionId": null },
+              { "outputId": "__TIMEOUT__", "name": "Timeout", "nextActionId": "act-disc-1" }
+            ]
+          },
+          {
+            "id": "act-dt-vip",
+            "__type": "DataTableLookupAction",
+            "name": "CheckVipTable",
+            "trackingId": "12",
+            "dataTable": { "id": "dt-deleted-uuid", "name": "VIP_Routing_Table" },
+            "paths": [
+              { "outputId": "__FOUND__", "name": "Found", "nextActionId": "act-cm-1" },
+              { "outputId": "__NOT_FOUND__", "name": "Not Found", "nextActionId": null },
+              { "outputId": "__FAILURE__", "name": "Failure", "nextActionId": "act-disc-1" }
+            ]
+          },
+          {
+            "id": "act-cm-1",
+            "__type": "CallCommonModuleAction",
+            "name": "Chiama Auth Module",
+            "trackingId": "13",
+            "commonModule": { "id": "cm-auth-uuid", "name": "CM_VerifyPin" },
+            "paths": [
+              { "outputId": "out-auth", "name": "Authenticated", "nextActionId": "act-dec-1" },
+              { "outputId": "out-rej", "name": "Rejected", "nextActionId": "act-disc-1" }
+            ]
+          },
+          {
+            "id": "act-dec-1",
+            "__type": "DecisionAction",
+            "name": "Controlla Tier o GUID",
+            "trackingId": "14",
+            "expression": {
+              "text": "Flow.CustomerTier == \"11111111-2222-4333-8444-555555555555\""
+            },
+            "paths": [
+              { "outputId": "__YES__", "name": "Yes", "nextActionId": "act-upd-1" },
+              { "outputId": "__NO__", "name": "No", "nextActionId": "act-acd-1" }
+            ]
+          },
+          {
+            "id": "act-upd-1",
+            "__type": "UpdateVariableAction",
+            "name": "Imposta Queue Dinamica",
+            "trackingId": "15",
+            "statements": [
+              {
+                "variable": "Flow.NeverReadVar",
+                "value": { "text": "FindQueue(\"Fallback_Support_Queue\")" }
+              }
+            ],
+            "nextActionId": "act-acd-1"
+          },
+          {
+            "id": "act-acd-1",
+            "__type": "TransferToAcdAction",
+            "name": "Trasferisci a Coda Supporto",
+            "trackingId": "16",
+            "queue": { "id": "queue-support-uuid", "name": "Coda_Supporto" },
+            "paths": [
+              { "outputId": "__FAILURE__", "name": "Failure", "nextActionId": null }
+            ]
+          },
+          {
+            "id": "act-unknown-1",
+            "__type": "FutureCustomVendorAction",
+            "name": "Azione Futura",
+            "trackingId": "17"
+          },
+          {
+            "id": "act-disc-1",
+            "__type": "DisconnectAction",
+            "name": "Disconnetti",
+            "trackingId": "18"
+          }
+        ]
+      },
+      {
+        "id": "task-orphan",
+        "__type": "ReusableTask",
+        "name": "Task_Orphan",
+        "trackingId": "3",
+        "actionList": [
+          { "id": "act-orph-disc", "__type": "DisconnectAction", "name": "Fine" }
+        ]
+      },
+      {
+        "id": "task-disabled-only",
+        "__type": "ReusableTask",
+        "name": "Task_DisabledOnly",
+        "trackingId": "4",
+        "actionList": [
+          { "id": "act-dis-disc", "__type": "DisconnectAction", "name": "Fine" }
+        ]
+      },
+      {
+        "id": "task-loop-a",
+        "__type": "ReusableTask",
+        "name": "Task_LoopA",
+        "trackingId": "5",
+        "actionList": [
+          { "id": "act-la-1", "__type": "TransferTaskAction", "name": "Salta a LoopB", "targetTaskId": "task-loop-b" }
+        ]
+      },
+      {
+        "id": "task-loop-b",
+        "__type": "ReusableTask",
+        "name": "Task_LoopB",
+        "trackingId": "6",
+        "actionList": [
+          { "id": "act-lb-1", "__type": "TransferTaskAction", "name": "Salta a LoopA", "targetTaskId": "task-loop-a" }
+        ]
+      }
+    ]
+  }
+}

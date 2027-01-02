@@ -28,6 +28,7 @@ https://sergiopicchioni.github.io/GC_MultiClientHub/?clientId=<PKCE_CLIENT_ID>&r
 - **Analisi Interazione** (`./tools/participant-data.js`): ricerca conversazioni automatica (`Real-time -> Sync 30gg -> Job storico`), testata completa con metadati interazione / disconnect reason / wrap-up, filtro live, vista per partecipante / tabella unica, export JSON e link diretto a Genesys Cloud.
 - **Audit Explorer** (`./tools/audit-explorer.js`): ricerca guidata per nome oggetto (19 tipi + GUID diretto), risoluzione GUID & creazione, service mapping dinamico, estrazione audit storico (finestre fino a 365 gg) + real-time (14 gg), diff `oldValue -> newValue`, dettaglio modale ed export CSV/JSON.
 - **Operational Console** (`./tools/ops-console.js`): consultazione eventi/errori operativi (`/api/v2/usage/events/query` + `/definitions`), scan multi-cliente 24h, export CSV/JSON e cross-link diretto verso Analisi Interazione e Audit Explorer.
+- **Sanity Check Flow** (`./src/modules/flow-inspector/` + `./tools/flow-inspector-host.js`): analisi statica preventiva in sola lettura (`GET`) degli Inbound Call Flow (`latestconfiguration` o versione pubblicata), albero ricorsivo dipendenze (`dependencytracking` + `queueFlow` + fallback degradato su `403`), Quality Gate, grafo dipendenze SVG, ispettore struttura logica ed export Markdown/CSV/Mermaid/JSON.
 - **Admin Data Table**: setup one-step della Data Table (`POST /api/v2/flows/datatables`), CRUD completo dei clienti con cifratura automatica del secret e rotazione Master Passphrase.
 
 ## Permessi richiesti
@@ -44,6 +45,7 @@ https://sergiopicchioni.github.io/GC_MultiClientHub/?clientId=<PKCE_CLIENT_ID>&r
   - `analytics:userDetail:view`
 - **Architect**
   - `architect:datatable:view`
+  - `architect:dependencyTracking:view`
   - `architect:flow:view`
   - `architect:flowExecution:view`
   - `architect:flowInstance:view`
@@ -74,6 +76,7 @@ https://sergiopicchioni.github.io/GC_MultiClientHub/?clientId=<PKCE_CLIENT_ID>&r
 - **Process Automation**
   - `processautomation:trigger:view`
 - **Routing**
+  - `routing:callRoute:view` *(opzionale, per mappare i DNIS sugli Inbound Call Flow)*
   - `routing:queue:view`
   - `routing:schedule:view`
   - `routing:skill:view`

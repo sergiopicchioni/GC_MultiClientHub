@@ -639,6 +639,7 @@
       $('activeClientPill').textContent = `Cliente: ${client.clientName}${envTag}`;
       $('pdClientGuardPill').className = 'gc-pill gc-pill-online';
       $('pdClientGuardPill').textContent = `Pronto su ${client.clientName}`;
+      window.dispatchEvent(new CustomEvent('mc:client-connected', { detail: { client } }));
     } else {
       $('activeClientPill').className = 'gc-pill gc-pill-warning';
       $('activeClientPill').textContent = `Cliente selezionato: ${client.clientName}${envTag} (non connesso)`;
@@ -792,6 +793,10 @@
     if (p.includes('/api/v2/usage/events')) return 'usage:event:view (Operational Console)';
     if (p.includes('/api/v2/routing/queues')) return 'routing:queue:view';
     if (p.includes('/api/v2/routing/wrapupcodes')) return 'routing:wrapupcode:view';
+    if (p.includes('/api/v2/architect/dependencytracking')) return 'architect:dependencyTracking:view';
+    if (p.includes('/api/v2/architect/ivrs')) return 'routing:callRoute:view';
+    if (p.includes('/api/v2/architect/prompts')) return 'architect:userPrompt:view';
+    if (p.includes('/api/v2/flows')) return 'architect:flow:view';
     if (p.includes('/api/v2/users')) return 'directory:user:view';
     return '';
   }
@@ -1281,6 +1286,7 @@
       panel.classList.toggle('active', active);
       panel.classList.toggle('hidden', !active);
     });
+    window.dispatchEvent(new CustomEvent('mc:tab-changed', { detail: { tabId } }));
   }
 
   // =========================================================================
@@ -1571,6 +1577,8 @@
       updateSelectedClientUI();
     },
     switchTab,
+    getActiveTab: () => state.activeTab,
+    hasClientToken: (client) => Boolean(getCachedClientToken(client || state.selectedClient)),
     getDatatableId: () => state.datatableId,
     getClientToken,
     clientApiFetch,

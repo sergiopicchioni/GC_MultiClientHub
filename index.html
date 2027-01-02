@@ -7,6 +7,7 @@
   <title>Genesys Cloud Multi-Client Hub</title>
   <link type="text/css" rel="stylesheet" href="./shared/gc-theme.css?v=20261230-1" />
   <link type="text/css" rel="stylesheet" href="./style.css?v=20270101-1" />
+  <link type="text/css" rel="stylesheet" href="./src/modules/flow-inspector/ui/styles/flow-inspector.css?v=20270102-1" />
   <script src="./shared/gc-auth.js?v=20261230-1"></script>
   <script src="./vendor/echarts.min.js?v=5.6.0"></script>
 </head>
@@ -151,6 +152,9 @@
         </button>
         <button type="button" class="tab-btn" data-tab="tab-ops" role="tab" aria-selected="false">
           Operational Console
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-flow-inspector" role="tab" aria-selected="false">
+          Sanity Check Flow
         </button>
       </nav>
 
@@ -821,7 +825,12 @@
         </div>
       </section>
 
-      <!-- TAB 4: Admin Data Table -->
+      <!-- TAB 4: Sanity Check Flow (Flow Inspector) -->
+      <section id="tab-flow-inspector" class="tab-panel hidden" role="tabpanel">
+        <div id="flowInspectorRoot"></div>
+      </section>
+
+      <!-- TAB 5: Admin Data Table -->
       <section id="tab-admin" class="tab-panel hidden" role="tabpanel">
         <div class="card">
           <div class="card-header-row">
@@ -952,6 +961,10 @@
                     <td><strong>Operational Console</strong></td>
                     <td class="mono">usage:event:view, analytics:rateLimitAggregate:view (per eventi LIMIT-*)</td>
                   </tr>
+                  <tr>
+                    <td><strong>Sanity Check Flow</strong></td>
+                    <td class="mono">architect:flow:view, architect:dependencyTracking:view, routing:callRoute:view (opz. DNIS), architect:userPrompt:view, routing:queue:view</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -1034,5 +1047,6 @@
   <script src="./tools/participant-data.js?v=20270101-1"></script>
   <script src="./tools/audit-explorer.js?v=20270101-1"></script>
   <script src="./tools/ops-console.js?v=20270101-1"></script>
+  <script type="module" src="./tools/flow-inspector-host.js?v=20270102-1"></script>
 </body>
 </html>

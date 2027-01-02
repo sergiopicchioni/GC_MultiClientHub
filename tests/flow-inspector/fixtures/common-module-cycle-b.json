@@ -1,0 +1,31 @@
+{
+  "flowMeta": {
+    "id": "cm-cycle-b-uuid",
+    "name": "CM_CycleB",
+    "type": "commonmodule",
+    "division": { "id": "div-home", "name": "Home" },
+    "publishedVersion": { "id": "1.0", "commitVersion": "1.0" },
+    "checkedInVersion": { "id": "1.0", "commitVersion": "1.0" }
+  },
+  "configuration": {
+    "id": "cm-cycle-b-uuid",
+    "name": "CM_CycleB",
+    "type": "COMMONMODULE",
+    "flowSequenceItemList": [
+      {
+        "id": "cm-b-task",
+        "__type": "Task",
+        "name": "CycleBMain",
+        "isStartup": true,
+        "actionList": [
+          {
+            "id": "cm-b-act-1",
+            "__type": "CallCommonModuleAction",
+            "name": "Call Auth Back",
+            "commonModule": { "id": "cm-auth-uuid", "name": "CM_VerifyPin" }
+          }
+        ]
+      }
+    ]
+  }
+}

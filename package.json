@@ -1,0 +1,8 @@
+{
+  "name": "gc-multiclient-hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/flow-inspector/*.test.js"
+  }
+}
