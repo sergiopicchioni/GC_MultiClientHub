@@ -302,7 +302,12 @@ function extractExpressionsAndResources(value, pathPrefix = '', out = null, visi
           extractExpressionsAndResources(entry.expression, `${pathPrefix}.variables.expression`, acc, visited);
         }
       } else if (rawActionType === 'GetAttributesAction' || rawActionType === 'GetParticipantDataAction') {
-        const targetText = entry.value?.text || entry.value?.name || entry.targetVariable;
+        const targetText =
+          entry.value?.text ||
+          entry.value?.name ||
+          entry.expression?.text ||
+          entry.expression?.name ||
+          entry.targetVariable;
         if (targetText && /^(Flow|Task|State)\.[A-Za-z_][A-Za-z0-9_]*$/.test(targetText.trim())) {
           acc.writeVars.add(targetText.trim());
         }

@@ -115,7 +115,8 @@ test('ruleRunner evaluates all quality gate rules cleanly without false positive
   assert.equal(inputVarFindings.length, 0);
 
   assert.equal(qualityGate.verdict, 'FAIL');
-  assert.ok(qualityGate.blockers >= 4);
+  assert.equal(qualityGate.blockers, 3);
+  assert.ok(findings.some((f) => f.ruleId === 'ACTION_MISSING_ERROR_PATH' && f.location.nodeId === 'act-acd-1' && f.severity === 'WARNING'));
 });
 
 test('FLOW_DRAFT_OR_LOCKED compares commitVersion numerically (10.0 == 10.0, 10.0 > 9.0)', () => {
@@ -239,4 +240,49 @@ test('configNormalizer and cfgBuilder handle real Genesys Cloud Architect latest
   });
   assert.equal(findings.some((f) => f.ruleId === 'VAR_UNUSED_OR_READ_ONLY'), false, 'DigitOut, AttrTarget, and InitializedPrompt must all count as written+read');
   assert.equal(findings.some((f) => f.ruleId === 'ACTION_MISSING_ERROR_PATH' && f.location.nodeId === 'act-acd'), true);
+
+  // GetAttributesAction using entry.expression (mode: 2) + DataAction pass-through via nextAction
+  const passThroughCfg = {
+    initialSequence: 't1',
+    flowSequenceItemList: [
+      {
+        id: 't1',
+        __type: 'Task',
+        name: 'Main',
+        startAction: 'g1',
+        actionList: [
+          {
+            id: 'g1',
+            __type: 'GetAttributesAction',
+            nextAction: 'da1',
+            variables: [{ variable: { text: 'ATTR_A' }, expression: { text: 'Task.FromAttr', uiMetaData: { mode: 2 }, config: { ref: { text: 'Task.FromAttr' } } } }]
+          },
+          {
+            id: 'da1',
+            __type: 'DataAction',
+            name: 'EnrichOptional',
+            nextAction: 's1',
+            paths: [
+              { outputId: '__SUCCESS__', label: 'Success' },
+              { outputId: '__FAILURE__', label: 'Failure' },
+              { outputId: '__TIMEOUT__', label: 'Timeout' }
+            ]
+          },
+          {
+            id: 's1',
+            __type: 'SetAttributesAction',
+            variables: [{ variable: { text: 'OUT_A' }, expression: { text: 'Task.FromAttr' } }]
+          }
+        ]
+      }
+    ]
+  };
+  const ptNorm = normalizeFlowConfig(passThroughCfg, { id: 'pt-1', name: 'PassThrough', type: 'inboundcall', publishedVersion: { id: '1.0', commitVersion: '1.0' }, checkedInVersion: { id: '1.0', commitVersion: '1.0' } });
+  const ptRes = runRules({
+    rootFlow: ptNorm,
+    rootFlowMeta: { id: 'pt-1', name: 'PassThrough', type: 'inboundcall', publishedVersion: { id: '1.0', commitVersion: '1.0' }, checkedInVersion: { id: '1.0', commitVersion: '1.0' } },
+    rootCfg: buildControlFlowGraph(ptNorm),
+    mergedGraph: { rootFlowId: 'pt-1', nodes: [], edges: [], cycles: [] }
+  });
+  assert.equal(ptRes.findings.length, 0, 'Pass-through DataAction + GetAttributesAction(expression) should yield zero false findings');
 });

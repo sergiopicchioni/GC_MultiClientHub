@@ -20,11 +20,13 @@ export const actionMissingErrorPathRule = {
   id: 'ACTION_MISSING_ERROR_PATH',
   category: 'ERROR_HANDLING',
   defaultSeverity: 'BLOCKER',
-  evaluate({ analyzedFlows }) {
+  evaluate({ analyzedFlows, profile = 'standard' }) {
     const findings = [];
 
     for (const { flow, cfg } of analyzedFlows) {
       const containerNames = new Map((flow.containers || []).map((c) => [c.id, c.name]));
+      const isInQueueFlow = String(flow.meta?.type || '').toUpperCase().includes('INQUEUE');
+      const hasGlobalHandler = Boolean(flow.eventHandling);
 
       for (const node of flow.nodes || []) {
         if (node.isDisabled) continue;
@@ -32,10 +34,23 @@ export const actionMissingErrorPathRule = {
         if (!ERROR_CHECK_TYPES.has(node.actionType)) continue;
 
         const targetBranches = CRITICAL_BRANCHES_BY_TYPE[node.actionType] || new Set(['failure']);
-        const matchingOutputs = (node.outputs || []).filter((o) => targetBranches.has(o.branch));
+        const allOutputs = node.outputs || [];
+        const matchingOutputs = allOutputs.filter((o) => targetBranches.has(o.branch));
 
         if (node.actionType === 'CallCommonModule' && matchingOutputs.length === 0) {
           // Common Modules expose custom End Task outputs rather than built-in failure/timeout
+          continue;
+        }
+
+        // In Architect, if ALL outputs of a DataAction/DataTableLookup are empty AND nextAction is wired,
+        // the flow intentionally continues via nextAction for all outcomes (pass-through pattern).
+        const allOutputsEmpty = allOutputs.length > 0 && allOutputs.every((o) => o.isEmpty && !o.isDisabled);
+        if (
+          (node.actionType === 'CallDataAction' || node.actionType === 'DataTableLookup') &&
+          allOutputsEmpty &&
+          node.fallThroughNodeId &&
+          profile !== 'strict'
+        ) {
           continue;
         }
 
@@ -50,11 +65,20 @@ export const actionMissingErrorPathRule = {
             .map((o) => `${o.label || o.branch}${o.isDisabled ? ' (disabilitato)' : ' (vuoto)'}`)
             .join(', ');
 
-          const hasGlobalHandler = Boolean(flow.eventHandling);
+          const anyDisabled = missingOrDisabled.some((o) => o.isDisabled);
+          let severity = 'BLOCKER';
+          if (!anyDisabled && profile !== 'strict') {
+            if (node.actionType === 'TransferToAcd' || node.actionType === 'TransferToNumber' || node.actionType === 'TransferToUser') {
+              severity = hasGlobalHandler ? 'INFO' : 'WARNING';
+            } else if (isInQueueFlow) {
+              severity = 'WARNING';
+            }
+          }
+
           findings.push({
             ruleId: 'ACTION_MISSING_ERROR_PATH',
             category: 'ERROR_HANDLING',
-            severity: 'BLOCKER',
+            severity,
             title: `Gestione errore/timeout mancante su ${node.actionType}`,
             description: `Il nodo "${node.name}" presenta rami critici non gestiti: ${branchList}. In Architect un ramo vuoto prosegue in fall-through con possibili variabili NOT_SET${hasGlobalHandler ? ' (presente comunque Event Handling globale)' : ''}.`,
             remediation: `Configurare esplicitamente azioni di logging, fallback o instradamento di emergenza sui rami ${branchList}.`,
